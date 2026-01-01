@@ -13,30 +13,43 @@ export class FileOrganizer {
     async organizeFile(file: TFile, activeNote?: TFile | null, editor?: Editor, skipEditorUpdate: boolean = false): Promise<{ oldName: string, file: TFile } | null> {
         if (!this.isAllowed(file)) return null;
 
+        // Double check file existence
+        if (!this.app.vault.getAbstractFileByPath(file.path)) {
+            console.warn(`PicButler: File ${file.path} no longer exists.`);
+            return null;
+        }
+
         // Don't organize if already in the target folder
-        if (file.path.startsWith(this.plugin.settings.imageBedPath)) {
+        const imageBedPath = normalizePath(this.plugin.settings.imageBedPath);
+        if (file.path.startsWith(imageBedPath + "/")) {
             return null;
         }
 
         const oldName = file.name;
         const newName = this.generateNewName(file, activeNote);
-        const targetPath = normalizePath(`${this.plugin.settings.imageBedPath}/${newName}.${file.extension}`);
+        const targetPath = normalizePath(`${imageBedPath}/${newName}.${file.extension}`);
+
+        // If target path is same as current path, skip
+        if (targetPath === file.path) {
+            return null;
+        }
 
         // Ensure target folder exists
-        await this.ensureFolderExists(this.plugin.settings.imageBedPath);
+        await this.ensureFolderExists(imageBedPath);
 
         // Handle collision
         let finalPath = targetPath;
         let counter = 1;
         while (this.app.vault.getAbstractFileByPath(finalPath)) {
-            finalPath = normalizePath(`${this.plugin.settings.imageBedPath}/${newName}_${counter}.${file.extension}`);
+            finalPath = normalizePath(`${imageBedPath}/${newName}_${counter}.${file.extension}`);
             counter++;
         }
 
         try {
+            // Use Obsidian's built-in rename which handles link updates
             await this.app.fileManager.renameFile(file, finalPath);
             
-            // Manually update link in editor if provided
+            // Manually update link in editor if provided (for HTML tags or unsaved changes)
             if (editor && activeNote && !skipEditorUpdate) {
                 this.replaceLinkInEditor(editor, oldName, file, activeNote);
             }
@@ -45,7 +58,8 @@ export class FileOrganizer {
             return { oldName, file };
         } catch (error) {
             console.error("PicButler: Error moving file", error);
-            new Notice(`PicButler: Failed to move ${oldName}`);
+            const message = error instanceof Error ? error.message : String(error);
+            new Notice(`PicButler: Failed to move ${oldName}. ${message}`);
             return null;
         }
     }
@@ -70,13 +84,21 @@ export class FileOrganizer {
      */
     public getAllLinksInText(content: string): string[] {
         const links: string[] = [];
-        const linkRegex = /(?:src|href)\s*=\s*["']([^"']+)["']|!?\[\[([^\]\|]+)(?:\|[^\]]+)?\]\]|!?\[[^\]]*\]\(([^\)]+)\)/gi;
+        // Robust regex for:
+        // 1. HTML src/href: src="...", src='...', src=...
+        // 2. WikiLinks: [[...]], ![[...]]
+        // 3. Markdown links: [...](...), ![...](...)
+        const linkRegex = /(?:src|href)\s*=\s*["']?([^"'\s>]+)["']?|!?\[\[([^\]\|#^]+)(?:[\|#^][^\]]*)?\]\]|!?\[[^\]]*\]\(([^)]+)\)/gi;
         
         let match;
         while ((match = linkRegex.exec(content)) !== null) {
             const linkPath = match[1] || match[2] || match[3];
             if (linkPath) {
-                links.push(decodeURIComponent(linkPath));
+                // Clean up potential URL parameters or anchors in HTML/Markdown links
+                const cleanPath = linkPath.split(/[?#]/)[0];
+                if (cleanPath) {
+                    links.push(decodeURIComponent(cleanPath));
+                }
             }
         }
         return links;
@@ -140,7 +162,7 @@ export class FileOrganizer {
             "{{date}}": now.format("YYYY-MM-DD"),
             "{{time}}": now.format("HHmmss"),
             "{{originalname}}": file.basename,
-            "{{notename}}": activeNote ? activeNote.basename : "unknown",
+            "{{notename}}": activeNote ? activeNote.basename : "unlinked",
             "{{rand}}": Math.random().toString(36).substring(2, 7),
         };
 
@@ -177,8 +199,10 @@ export class FileOrganizer {
         }
 
         const usedFiles = new Set<string>();
+        const now = Date.now();
+        const SAFETY_BUFFER = 60 * 1000; // 1 minute safety buffer
 
-        // 1. Use resolved links from metadata cache (covers WikiLinks and standard Markdown links)
+        // 1. Use resolved links from metadata cache (covers WikiLinks, standard Markdown links, and Canvas links)
         const resolvedLinks = this.app.metadataCache.resolvedLinks;
         for (const notePath in resolvedLinks) {
             for (const linkPath in resolvedLinks[notePath]) {
@@ -186,13 +210,17 @@ export class FileOrganizer {
             }
         }
 
-        // 2. Scan markdown files for HTML <img> tags and other links which might be missed by resolvedLinks
-        const mdFiles = this.app.vault.getMarkdownFiles();
-        for (const mdFile of mdFiles) {
-            const content = await this.app.vault.cachedRead(mdFile);
+        // 2. Scan markdown and canvas files for HTML <img> tags and other links which might be missed by resolvedLinks
+        const filesToScan = [
+            ...this.app.vault.getMarkdownFiles(),
+            ...this.app.vault.getFiles().filter(f => f.extension === 'canvas')
+        ];
+
+        for (const fileToScan of filesToScan) {
+            const content = await this.app.vault.cachedRead(fileToScan);
             const links = this.getAllLinksInText(content);
             for (const linkPath of links) {
-                const file = this.app.metadataCache.getFirstLinkpathDest(linkPath, mdFile.path);
+                const file = this.app.metadataCache.getFirstLinkpathDest(linkPath, fileToScan.path);
                 if (file) {
                     usedFiles.add(file.path);
                 }
@@ -201,6 +229,12 @@ export class FileOrganizer {
 
         let deletedCount = 0;
         for (const file of allFiles) {
+            // Safety check: skip if file is not in the image bed (redundant but safe)
+            if (!file.path.startsWith(imageBedPath)) continue;
+
+            // Safety check: skip if file was modified very recently
+            if (now - file.stat.mtime < SAFETY_BUFFER) continue;
+
             if (!usedFiles.has(file.path)) {
                 await this.app.vault.trash(file, true);
                 deletedCount++;
