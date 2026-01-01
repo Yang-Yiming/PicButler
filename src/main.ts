@@ -63,6 +63,14 @@ export default class PicButlerPlugin extends Plugin {
 			}
 		});
 
+		this.addCommand({
+			id: 'clear-unused-files',
+			name: 'Clear unused files in image bed',
+			callback: async () => {
+				await this.organizer.clearUnusedFiles();
+			}
+		});
+
 		this.registerEvent(
 			this.app.workspace.on("file-menu", (menu, file) => {
 				if (file instanceof TFile && this.organizer.isAllowed(file)) {

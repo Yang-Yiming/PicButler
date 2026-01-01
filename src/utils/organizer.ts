@@ -1,4 +1,4 @@
-import { App, TFile, moment, normalizePath, Notice, Editor } from "obsidian";
+import { App, TFile, moment, normalizePath, Notice, Editor, TFolder } from "obsidian";
 import PicButlerPlugin from "../main";
 
 export class FileOrganizer {
@@ -95,6 +95,59 @@ export class FileOrganizer {
         const folder = this.app.vault.getAbstractFileByPath(path);
         if (!folder) {
             await this.app.vault.createFolder(path);
+        }
+    }
+
+    async clearUnusedFiles(): Promise<void> {
+        const imageBedPath = this.plugin.settings.imageBedPath;
+        const folder = this.app.vault.getAbstractFileByPath(imageBedPath);
+        
+        if (!folder || !(folder instanceof TFolder)) {
+            new Notice("PicButler: Image bed folder not found.");
+            return;
+        }
+
+        const allFiles: TFile[] = [];
+        this.collectFiles(folder, allFiles);
+
+        if (allFiles.length === 0) {
+            new Notice("PicButler: No files found in image bed.");
+            return;
+        }
+
+        const resolvedLinks = this.app.metadataCache.resolvedLinks;
+        const usedFiles = new Set<string>();
+
+        for (const notePath in resolvedLinks) {
+            for (const linkPath in resolvedLinks[notePath]) {
+                usedFiles.add(linkPath);
+            }
+        }
+
+        let deletedCount = 0;
+        for (const file of allFiles) {
+            if (!usedFiles.has(file.path)) {
+                await this.app.vault.trash(file, true);
+                deletedCount++;
+            }
+        }
+
+        if (deletedCount > 0) {
+            new Notice(`PicButler: Cleared ${deletedCount} unused files from image bed.`);
+        } else {
+            new Notice("PicButler: No unused files found in image bed.");
+        }
+    }
+
+    private collectFiles(folder: TFolder, files: TFile[]) {
+        for (const child of folder.children) {
+            if (child instanceof TFile) {
+                if (this.isAllowed(child)) {
+                    files.push(child);
+                }
+            } else if (child instanceof TFolder) {
+                this.collectFiles(child, files);
+            }
         }
     }
 }
