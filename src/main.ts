@@ -1,99 +1,125 @@
-import {App, Editor, MarkdownView, Modal, Notice, Plugin} from 'obsidian';
-import {DEFAULT_SETTINGS, MyPluginSettings, SampleSettingTab} from "./settings";
+import { Plugin, TFile, Notice, MarkdownView } from 'obsidian';
+import { DEFAULT_SETTINGS, PicButlerSettings, PicButlerSettingTab } from "./settings";
+import { FileOrganizer } from "./utils/organizer";
 
-// Remember to rename these classes and interfaces!
-
-export default class MyPlugin extends Plugin {
-	settings: MyPluginSettings;
+export default class PicButlerPlugin extends Plugin {
+	settings: PicButlerSettings;
+	organizer: FileOrganizer;
 
 	async onload() {
 		await this.loadSettings();
+		this.organizer = new FileOrganizer(this.app, this);
 
-		// This creates an icon in the left ribbon.
-		this.addRibbonIcon('dice', 'Sample', (evt: MouseEvent) => {
-			// Called when the user clicks the icon.
-			new Notice('This is a notice!');
-		});
+		// This adds a settings tab so the user can configure various aspects of the plugin
+		this.addSettingTab(new PicButlerSettingTab(this.app, this));
 
-		// This adds a status bar item to the bottom of the app. Does not work on mobile apps.
-		const statusBarItemEl = this.addStatusBarItem();
-		statusBarItemEl.setText('Status bar text');
-
-		// This adds a simple command that can be triggered anywhere
 		this.addCommand({
-			id: 'open-modal-simple',
-			name: 'Open modal (simple)',
-			callback: () => {
-				new SampleModal(this.app).open();
-			}
-		});
-		// This adds an editor command that can perform some operation on the current editor instance
-		this.addCommand({
-			id: 'replace-selected',
-			name: 'Replace selected content',
-			editorCallback: (editor: Editor, view: MarkdownView) => {
-				editor.replaceSelection('Sample editor command');
-			}
-		});
-		// This adds a complex command that can check whether the current state of the app allows execution of the command
-		this.addCommand({
-			id: 'open-modal-complex',
-			name: 'Open modal (complex)',
+			id: 'organize-active-file',
+			name: 'Organize active file',
 			checkCallback: (checking: boolean) => {
-				// Conditions to check
-				const markdownView = this.app.workspace.getActiveViewOfType(MarkdownView);
-				if (markdownView) {
-					// If checking is true, we're simply "checking" if the command can be run.
-					// If checking is false, then we want to actually perform the operation.
+				const activeFile = this.app.workspace.getActiveFile();
+				if (activeFile && this.organizer.isAllowed(activeFile)) {
 					if (!checking) {
-						new SampleModal(this.app).open();
+						const activeView = this.app.workspace.getActiveViewOfType(MarkdownView);
+						this.organizer.organizeFile(activeFile, undefined, activeView?.editor);
 					}
-
-					// This command will only show up in Command Palette when the check function returns true
 					return true;
 				}
 				return false;
 			}
 		});
 
-		// This adds a settings tab so the user can configure various aspects of the plugin
-		this.addSettingTab(new SampleSettingTab(this.app, this));
+		this.addCommand({
+			id: 'organize-all-attachments-in-note',
+			name: 'Organize all attachments in current note',
+			callback: async () => {
+				const activeView = this.app.workspace.getActiveViewOfType(MarkdownView);
+				if (!activeView) {
+					new Notice("No active markdown note found.");
+					return;
+				}
 
-		// If the plugin hooks up any global DOM events (on parts of the app that doesn't belong to this plugin)
-		// Using this function will automatically remove the event listener when this plugin is disabled.
-		this.registerDomEvent(document, 'click', (evt: MouseEvent) => {
-			new Notice("Click");
+				const activeFile = activeView.file;
+				if (!activeFile) return;
+
+				const resolvedLinks = this.app.metadataCache.resolvedLinks;
+				const attachments = resolvedLinks[activeFile.path];
+
+				if (!attachments || Object.keys(attachments).length === 0) {
+					new Notice("No attachments found in this note.");
+					return;
+				}
+
+				let count = 0;
+				for (const path in attachments) {
+					const file = this.app.vault.getAbstractFileByPath(path);
+					if (file instanceof TFile && this.organizer.isAllowed(file)) {
+						await this.organizer.organizeFile(file, activeFile);
+						count++;
+					}
+				}
+
+				new Notice(`PicButler: Organized ${count} attachments.`);
+			}
 		});
 
-		// When registering intervals, this function will automatically clear the interval when the plugin is disabled.
-		this.registerInterval(window.setInterval(() => console.log('setInterval'), 5 * 60 * 1000));
+		this.registerEvent(
+			this.app.workspace.on("file-menu", (menu, file) => {
+				if (file instanceof TFile && this.organizer.isAllowed(file)) {
+					menu.addItem((item) => {
+						item.setTitle("PicButler: Organize")
+							.setIcon("image-plus")
+							.onClick(async () => {
+								const activeView = this.app.workspace.getActiveViewOfType(MarkdownView);
+								await this.organizer.organizeFile(file, activeView?.file, activeView?.editor);
+							});
+					});
+				}
+			})
+		);
 
+		this.registerEvent(
+			this.app.workspace.on("files-menu", (menu, files) => {
+				const mediaFiles = files.filter(f => f instanceof TFile && this.organizer.isAllowed(f)) as TFile[];
+				if (mediaFiles.length > 0) {
+					menu.addItem((item) => {
+						item.setTitle(`PicButler: Organize ${mediaFiles.length} files`)
+							.setIcon("image-plus")
+							.onClick(async () => {
+								const activeView = this.app.workspace.getActiveViewOfType(MarkdownView);
+								for (const file of mediaFiles) {
+									await this.organizer.organizeFile(file, activeView?.file, activeView?.editor);
+								}
+							});
+					});
+				}
+			})
+		);
+
+		this.registerEvent(
+			this.app.vault.on("create", async (file) => {
+				if (!this.settings.autoProcessPasted) return;
+				if (file instanceof TFile && this.organizer.isAllowed(file)) {
+					// Wait a bit to ensure the file is fully written and links are being created
+					// Also helps to avoid race conditions if multiple events fire
+					setTimeout(async () => {
+						const activeView = this.app.workspace.getActiveViewOfType(MarkdownView);
+						const activeFile = activeView?.file;
+						await this.organizer.organizeFile(file, activeFile || undefined, activeView?.editor);
+					}, 500);
+				}
+			})
+		);
 	}
 
 	onunload() {
 	}
 
 	async loadSettings() {
-		this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData() as Partial<MyPluginSettings>);
+		this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
 	}
 
 	async saveSettings() {
 		await this.saveData(this.settings);
-	}
-}
-
-class SampleModal extends Modal {
-	constructor(app: App) {
-		super(app);
-	}
-
-	onOpen() {
-		let {contentEl} = this;
-		contentEl.setText('Woah!');
-	}
-
-	onClose() {
-		const {contentEl} = this;
-		contentEl.empty();
 	}
 }
