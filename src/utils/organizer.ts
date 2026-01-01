@@ -10,12 +10,12 @@ export class FileOrganizer {
         this.plugin = plugin;
     }
 
-    async organizeFile(file: TFile, activeNote?: TFile, editor?: Editor): Promise<void> {
-        if (!this.isAllowed(file)) return;
+    async organizeFile(file: TFile, activeNote?: TFile | null, editor?: Editor, skipEditorUpdate: boolean = false): Promise<{ oldName: string, file: TFile } | null> {
+        if (!this.isAllowed(file)) return null;
 
         // Don't organize if already in the target folder
         if (file.path.startsWith(this.plugin.settings.imageBedPath)) {
-            return;
+            return null;
         }
 
         const oldName = file.name;
@@ -37,58 +37,91 @@ export class FileOrganizer {
             await this.app.fileManager.renameFile(file, finalPath);
             
             // Manually update link in editor if provided
-            if (editor && activeNote) {
+            if (editor && activeNote && !skipEditorUpdate) {
                 this.replaceLinkInEditor(editor, oldName, file, activeNote);
             }
 
             new Notice(`PicButler: Moved ${oldName} to ${finalPath}`);
+            return { oldName, file };
         } catch (error) {
             console.error("PicButler: Error moving file", error);
             new Notice(`PicButler: Failed to move ${oldName}`);
+            return null;
         }
     }
 
-    private replaceLinkInEditor(editor: Editor, oldName: string, newFile: TFile, activeNote: TFile) {
+    private replaceLinkInEditor(editor: Editor, oldName: string, newFile: TFile, activeNote: TFile | null) {
         const content = editor.getValue();
-        const encodedOldName = encodeURIComponent(oldName).replace(/\(/g, "%28").replace(/\)/g, "%29");
-        const newLink = this.app.fileManager.generateMarkdownLink(newFile, activeNote.path);
-        
-        let newContent = content;
-
-        // 1. Handle <img src="..."> tags
-        const imgRegex = new RegExp(`(src\\s*=\\s*["'])(?:[^"']*\\/)?${this.escapeRegExp(oldName)}(["'])`, 'gi');
-        const imgEncodedRegex = new RegExp(`(src\\s*=\\s*["'])(?:[^"']*\\/)?${this.escapeRegExp(encodedOldName)}(["'])`, 'gi');
-        
-        const newPath = newFile.path;
-        const encodedNewPath = encodeURIComponent(newPath).replace(/\(/g, "%28").replace(/\)/g, "%29");
-
-        newContent = newContent.replace(imgRegex, `$1${newPath}$2`);
-        newContent = newContent.replace(imgEncodedRegex, `$1${encodedNewPath}$2`);
-
-        // 2. Handle WikiLinks and Markdown links
-        const wikiRegex = new RegExp(`(!?\\[\\[)(?:[^\\|\\]]*\\/)?${this.escapeRegExp(oldName)}(\\|.*?)?(\\]\\])`, 'g');
-        const oldNameNoExt = oldName.substring(0, oldName.lastIndexOf('.'));
-        const wikiNoExtRegex = new RegExp(`(!?\\[\\[)(?:[^\\|\\]]*\\/)?${this.escapeRegExp(oldNameNoExt)}(\\|.*?)?(\\]\\])`, 'g');
-
-        const replaceWiki = (match: string, p1: string, p2: string, p3: string) => {
-            const alias = p2 ? p2.substring(1) : undefined;
-            const link = this.app.fileManager.generateMarkdownLink(newFile, activeNote.path, undefined, alias);
-            return (p1.startsWith('!') && !link.startsWith('!') ? '!' : '') + link;
-        };
-
-        newContent = newContent.replace(wikiRegex, replaceWiki);
-        newContent = newContent.replace(wikiNoExtRegex, replaceWiki);
-
-        const mdRegex = new RegExp(`(\\]\\()(?:[^\\)]*\\/)?${this.escapeRegExp(oldName)}(\\))`, 'g');
-        const mdEncodedRegex = new RegExp(`(\\]\\()(?:[^\\)]*\\/)?${this.escapeRegExp(encodedOldName)}(\\))`, 'g');
-        
-        const newMdPath = newLink.match(/\((.*?)\)/)?.[1] || encodedNewPath;
-        newContent = newContent.replace(mdRegex, `$1${newMdPath}$2`);
-        newContent = newContent.replace(mdEncodedRegex, `$1${newMdPath}$2`);
+        const newContent = this.getUpdatedContent(content, oldName, newFile, activeNote);
 
         if (content !== newContent) {
+            const selections = editor.listSelections();
+            const scrollInfo = editor.getScrollInfo();
+            
             editor.setValue(newContent);
+            
+            editor.setSelections(selections);
+            editor.scrollTo(scrollInfo.left, scrollInfo.top);
         }
+    }
+
+    /**
+     * Returns all potential resource links (Markdown, Wiki, HTML) found in the text.
+     */
+    public getAllLinksInText(content: string): string[] {
+        const links: string[] = [];
+        const linkRegex = /(?:src|href)\s*=\s*["']([^"']+)["']|!?\[\[([^\]\|]+)(?:\|[^\]]+)?\]\]|!?\[[^\]]*\]\(([^\)]+)\)/gi;
+        
+        let match;
+        while ((match = linkRegex.exec(content)) !== null) {
+            const linkPath = match[1] || match[2] || match[3];
+            if (linkPath) {
+                links.push(decodeURIComponent(linkPath));
+            }
+        }
+        return links;
+    }
+
+    public getUpdatedContent(content: string, oldName: string, newFile: TFile, activeNote: TFile | null): string {
+        if (!activeNote) return content;
+        
+        const encodedOldName = encodeURIComponent(oldName).replace(/\(/g, "%28").replace(/\)/g, "%29");
+        const oldNameNoExt = oldName.substring(0, oldName.lastIndexOf('.'));
+        const newPath = newFile.path;
+        const encodedNewPath = encodeURIComponent(newPath).replace(/\(/g, "%28").replace(/\)/g, "%29");
+        const newLink = this.app.fileManager.generateMarkdownLink(newFile, activeNote.path);
+        const newMdPath = newLink.match(/\((.*?)\)/)?.[1] || encodedNewPath;
+
+        let newContent = content;
+
+        // Define replacement rules: [regex, replacement]
+        const replacements: [RegExp, string | ((match: string, ...args: any[]) => string)][ ] = [
+            // 1. HTML img tags
+            [new RegExp(`(src\\s*=\\s*["'])(?:[^"']*\\/)?${this.escapeRegExp(oldName)}(["'])`, 'gi'), `$1${newPath}$2`],
+            [new RegExp(`(src\\s*=\\s*["'])(?:[^"']*\\/)?${this.escapeRegExp(encodedOldName)}(["'])`, 'gi'), `$1${encodedNewPath}$2`],
+            
+            // 2. WikiLinks
+            [new RegExp(`(!?\\[\\[)(?:[^\\|\\]]*\\/)?${this.escapeRegExp(oldName)}(\\|.*?)?(\\]\\])`, 'g'), (match, p1, p2, p3) => {
+                const alias = p2 ? p2.substring(1) : undefined;
+                const link = this.app.fileManager.generateMarkdownLink(newFile, activeNote.path, undefined, alias);
+                return (p1.startsWith('!') && !link.startsWith('!') ? '!' : '') + link;
+            }],
+            [new RegExp(`(!?\\[\\[)(?:[^\\|\\]]*\\/)?${this.escapeRegExp(oldNameNoExt)}(\\|.*?)?(\\]\\])`, 'g'), (match, p1, p2, p3) => {
+                const alias = p2 ? p2.substring(1) : undefined;
+                const link = this.app.fileManager.generateMarkdownLink(newFile, activeNote.path, undefined, alias);
+                return (p1.startsWith('!') && !link.startsWith('!') ? '!' : '') + link;
+            }],
+
+            // 3. Markdown links
+            [new RegExp(`(\\]\\()(?:[^\\)]*\\/)?${this.escapeRegExp(oldName)}(\\))`, 'g'), `$1${newMdPath}$2`],
+            [new RegExp(`(\\]\\()(?:[^\\)]*\\/)?${this.escapeRegExp(encodedOldName)}(\\))`, 'g'), `$1${newMdPath}$2`]
+        ];
+
+        for (const [regex, replacement] of replacements) {
+            newContent = newContent.replace(regex, replacement as any);
+        }
+
+        return newContent;
     }
 
     private escapeRegExp(str: string) {
@@ -99,7 +132,7 @@ export class FileOrganizer {
         return this.plugin.settings.allowedExtensions.includes(file.extension.toLowerCase());
     }
 
-    generateNewName(file: TFile, activeNote?: TFile): string {
+    generateNewName(file: TFile, activeNote?: TFile | null): string {
         let name = this.plugin.settings.namingRule;
         const now = moment();
 
@@ -143,12 +176,26 @@ export class FileOrganizer {
             return;
         }
 
-        const resolvedLinks = this.app.metadataCache.resolvedLinks;
         const usedFiles = new Set<string>();
 
+        // 1. Use resolved links from metadata cache (covers WikiLinks and standard Markdown links)
+        const resolvedLinks = this.app.metadataCache.resolvedLinks;
         for (const notePath in resolvedLinks) {
             for (const linkPath in resolvedLinks[notePath]) {
                 usedFiles.add(linkPath);
+            }
+        }
+
+        // 2. Scan markdown files for HTML <img> tags and other links which might be missed by resolvedLinks
+        const mdFiles = this.app.vault.getMarkdownFiles();
+        for (const mdFile of mdFiles) {
+            const content = await this.app.vault.cachedRead(mdFile);
+            const links = this.getAllLinksInText(content);
+            for (const linkPath of links) {
+                const file = this.app.metadataCache.getFirstLinkpathDest(linkPath, mdFile.path);
+                if (file) {
+                    usedFiles.add(file.path);
+                }
             }
         }
 

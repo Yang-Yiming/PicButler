@@ -58,16 +58,11 @@ export default class PicButlerPlugin extends Plugin {
 				}
 
 				// 2. Add files from <img> tags and other links that might not be in resolvedLinks
-				// This is a bit redundant but ensures we catch everything
-				const linkRegex = /(?:src|href)\s*=\s*["']([^"']+)["']|\[\[([^\]\|]+)(?:\|[^\]]+)?\]\]|\[[^\]]*\]\(([^\)]+)\)/gi;
-				let match;
-				while ((match = linkRegex.exec(content)) !== null) {
-					const linkPath = match[1] || match[2] || match[3];
-					if (linkPath) {
-						const file = this.app.metadataCache.getFirstLinkpathDest(decodeURIComponent(linkPath), activeFile.path);
-						if (file instanceof TFile && this.organizer.isAllowed(file)) {
-							filesToProcess.add(file);
-						}
+				const links = this.organizer.getAllLinksInText(content);
+				for (const linkPath of links) {
+					const file = this.app.metadataCache.getFirstLinkpathDest(linkPath, activeFile.path);
+					if (file instanceof TFile && this.organizer.isAllowed(file)) {
+						filesToProcess.add(file);
 					}
 				}
 
@@ -77,12 +72,31 @@ export default class PicButlerPlugin extends Plugin {
 				}
 
 				let count = 0;
+				const processedFiles: { oldName: string, file: TFile }[] = [];
+
 				for (const file of filesToProcess) {
 					// Check again if it's already in the target folder to avoid unnecessary processing
 					if (file.path.startsWith(this.settings.imageBedPath)) continue;
 					
-					await this.organizer.organizeFile(file, activeFile, editor);
-					count++;
+					const result = await this.organizer.organizeFile(file, activeFile, editor, true);
+					if (result) {
+						processedFiles.push(result);
+						count++;
+					}
+				}
+
+				if (processedFiles.length > 0) {
+					let content = editor.getValue();
+					const selections = editor.listSelections();
+					const scrollInfo = editor.getScrollInfo();
+
+					for (const item of processedFiles) {
+						content = this.organizer.getUpdatedContent(content, item.oldName, item.file, activeFile);
+					}
+
+					editor.setValue(content);
+					editor.setSelections(selections);
+					editor.scrollTo(scrollInfo.left, scrollInfo.top);
 				}
 
 				new Notice(`PicButler: Organized ${count} attachments.`);
@@ -121,8 +135,30 @@ export default class PicButlerPlugin extends Plugin {
 							.setIcon("image-plus")
 							.onClick(async () => {
 								const activeView = this.app.workspace.getActiveViewOfType(MarkdownView);
+								const activeFile = activeView?.file;
+								const editor = activeView?.editor;
+								
+								const processedFiles: { oldName: string, file: TFile }[] = [];
+
 								for (const file of mediaFiles) {
-									await this.organizer.organizeFile(file, activeView?.file, activeView?.editor);
+									const result = await this.organizer.organizeFile(file, activeFile, editor, true);
+									if (result) {
+										processedFiles.push(result);
+									}
+								}
+
+								if (editor && activeFile && processedFiles.length > 0) {
+									let content = editor.getValue();
+									const selections = editor.listSelections();
+									const scrollInfo = editor.getScrollInfo();
+
+									for (const item of processedFiles) {
+										content = this.organizer.getUpdatedContent(content, item.oldName, item.file, activeFile);
+									}
+
+									editor.setValue(content);
+									editor.setSelections(selections);
+									editor.scrollTo(scrollInfo.left, scrollInfo.top);
 								}
 							});
 					});
