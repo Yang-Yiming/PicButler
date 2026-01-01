@@ -108,13 +108,33 @@ export default class PicButlerPlugin extends Plugin {
 			this.app.vault.on("create", async (file) => {
 				if (!this.settings.autoProcessPasted) return;
 				if (file instanceof TFile && this.organizer.isAllowed(file)) {
+					// Skip if already in image bed
+					if (file.path.startsWith(this.settings.imageBedPath)) return;
+
 					// Wait a bit to ensure the file is fully written and links are being created
 					// Also helps to avoid race conditions if multiple events fire
 					setTimeout(async () => {
 						const activeView = this.app.workspace.getActiveViewOfType(MarkdownView);
-						const activeFile = activeView?.file;
-						await this.organizer.organizeFile(file, activeFile || undefined, activeView?.editor);
-					}, 500);
+						if (!activeView) return;
+
+						const activeFile = activeView.file;
+						if (!activeFile) return;
+
+						const editor = activeView.editor;
+						const content = editor.getValue();
+
+						// Check if the file is referenced in the editor
+						// We check for the filename, basename and their encoded versions
+						const fileName = file.name;
+						const fileBaseName = file.basename;
+						const encodedFileName = encodeURIComponent(fileName).replace(/\(/g, "%28").replace(/\)/g, "%29");
+						const encodedBaseName = encodeURIComponent(fileBaseName).replace(/\(/g, "%28").replace(/\)/g, "%29");
+
+						if (content.includes(fileName) || content.includes(encodedFileName) || 
+							content.includes(fileBaseName) || content.includes(encodedBaseName)) {
+							await this.organizer.organizeFile(file, activeFile, editor);
+						}
+					}, 600);
 				}
 			})
 		);

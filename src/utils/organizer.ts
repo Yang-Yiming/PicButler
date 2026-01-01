@@ -18,8 +18,7 @@ export class FileOrganizer {
             return;
         }
 
-        const oldLinkText = activeNote ? this.app.fileManager.generateMarkdownLink(file, activeNote.path) : null;
-
+        const oldName = file.name;
         const newName = this.generateNewName(file, activeNote);
         const targetPath = normalizePath(`${this.plugin.settings.imageBedPath}/${newName}.${file.extension}`);
 
@@ -38,33 +37,58 @@ export class FileOrganizer {
             await this.app.fileManager.renameFile(file, finalPath);
             
             // Manually update link in editor if provided
-            if (editor && activeNote && oldLinkText) {
-                const newLinkText = this.app.fileManager.generateMarkdownLink(file, activeNote.path);
-                this.replaceLinkInEditor(editor, oldLinkText, newLinkText);
+            if (editor && activeNote) {
+                this.replaceLinkInEditor(editor, oldName, file, activeNote);
             }
 
-            new Notice(`PicButler: Moved ${file.name} to ${finalPath}`);
+            new Notice(`PicButler: Moved ${oldName} to ${finalPath}`);
         } catch (error) {
             console.error("PicButler: Error moving file", error);
-            new Notice(`PicButler: Failed to move ${file.name}`);
+            new Notice(`PicButler: Failed to move ${oldName}`);
         }
     }
 
-    private replaceLinkInEditor(editor: Editor, oldLink: string, newLink: string) {
-        const cursor = editor.getCursor();
-        const lineText = editor.getLine(cursor.line);
+    private replaceLinkInEditor(editor: Editor, oldName: string, newFile: TFile, activeNote: TFile) {
+        const content = editor.getValue();
+        const encodedOldName = encodeURIComponent(oldName).replace(/\(/g, "%28").replace(/\)/g, "%29");
+        const newLink = this.app.fileManager.generateMarkdownLink(newFile, activeNote.path);
         
-        if (lineText.contains(oldLink)) {
-            const newLineText = lineText.replace(oldLink, newLink);
-            editor.setLine(cursor.line, newLineText);
-        } else {
-            // If not on current line, search the whole document (limited to avoid performance issues)
-            const content = editor.getValue();
-            if (content.contains(oldLink)) {
-                const newContent = content.replace(oldLink, newLink);
-                editor.setValue(newContent);
-            }
+        let newContent = content;
+
+        // 1. Handle <img src="..."> tags
+        const imgRegex = new RegExp(`(src=["'])${this.escapeRegExp(oldName)}(["'])`, 'g');
+        const imgEncodedRegex = new RegExp(`(src=["'])${this.escapeRegExp(encodedOldName)}(["'])`, 'g');
+        
+        const newPath = newFile.path;
+        const encodedNewPath = encodeURIComponent(newPath).replace(/\(/g, "%28").replace(/\)/g, "%29");
+
+        newContent = newContent.replace(imgRegex, `$1${newPath}$2`);
+        newContent = newContent.replace(imgEncodedRegex, `$1${encodedNewPath}$2`);
+
+        // 2. Handle WikiLinks and Markdown links
+        const wikiRegex = new RegExp(`(!?\\[\\[)${this.escapeRegExp(oldName)}(\\|.*?)?(\\]\\])`, 'g');
+        const oldNameNoExt = oldName.substring(0, oldName.lastIndexOf('.'));
+        const wikiNoExtRegex = new RegExp(`(!?\\[\\[)${this.escapeRegExp(oldNameNoExt)}(\\|.*?)?(\\]\\])`, 'g');
+
+        newContent = newContent.replace(wikiRegex, newLink);
+        newContent = newContent.replace(wikiNoExtRegex, newLink);
+
+        const mdRegex = new RegExp(`(\\]\\()${this.escapeRegExp(oldName)}(\\))`, 'g');
+        const mdEncodedRegex = new RegExp(`(\\]\\()${this.escapeRegExp(encodedOldName)}(\\))`, 'g');
+        
+        if (newLink.includes('](')) {
+            const newMdPath = newLink.match(/\((.*?)\)/)?.[1] || encodedNewPath;
+            newContent = newContent.replace(mdRegex, `$1${newMdPath}$2`);
+            newContent = newContent.replace(mdEncodedRegex, `$1${newMdPath}$2`);
         }
+
+        if (content !== newContent) {
+            editor.setValue(newContent);
+        }
+    }
+
+    private escapeRegExp(str: string) {
+        return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     }
 
     isAllowed(file: TFile): boolean {
