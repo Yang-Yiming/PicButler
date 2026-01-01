@@ -42,21 +42,47 @@ export default class PicButlerPlugin extends Plugin {
 				const activeFile = activeView.file;
 				if (!activeFile) return;
 
+				const editor = activeView.editor;
+				const content = editor.getValue();
 				const resolvedLinks = this.app.metadataCache.resolvedLinks;
-				const attachments = resolvedLinks[activeFile.path];
+				const attachments = resolvedLinks[activeFile.path] || {};
+				
+				const filesToProcess = new Set<TFile>();
 
-				if (!attachments || Object.keys(attachments).length === 0) {
+				// 1. Add files from resolved links
+				for (const path in attachments) {
+					const file = this.app.vault.getAbstractFileByPath(path);
+					if (file instanceof TFile && this.organizer.isAllowed(file)) {
+						filesToProcess.add(file);
+					}
+				}
+
+				// 2. Add files from <img> tags and other links that might not be in resolvedLinks
+				// This is a bit redundant but ensures we catch everything
+				const linkRegex = /(?:src|href)\s*=\s*["']([^"']+)["']|\[\[([^\]\|]+)(?:\|[^\]]+)?\]\]|\[[^\]]*\]\(([^\)]+)\)/gi;
+				let match;
+				while ((match = linkRegex.exec(content)) !== null) {
+					const linkPath = match[1] || match[2] || match[3];
+					if (linkPath) {
+						const file = this.app.metadataCache.getFirstLinkpathDest(decodeURIComponent(linkPath), activeFile.path);
+						if (file instanceof TFile && this.organizer.isAllowed(file)) {
+							filesToProcess.add(file);
+						}
+					}
+				}
+
+				if (filesToProcess.size === 0) {
 					new Notice("No attachments found in this note.");
 					return;
 				}
 
 				let count = 0;
-				for (const path in attachments) {
-					const file = this.app.vault.getAbstractFileByPath(path);
-					if (file instanceof TFile && this.organizer.isAllowed(file)) {
-						await this.organizer.organizeFile(file, activeFile);
-						count++;
-					}
+				for (const file of filesToProcess) {
+					// Check again if it's already in the target folder to avoid unnecessary processing
+					if (file.path.startsWith(this.settings.imageBedPath)) continue;
+					
+					await this.organizer.organizeFile(file, activeFile, editor);
+					count++;
 				}
 
 				new Notice(`PicButler: Organized ${count} attachments.`);

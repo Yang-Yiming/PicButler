@@ -56,8 +56,8 @@ export class FileOrganizer {
         let newContent = content;
 
         // 1. Handle <img src="..."> tags
-        const imgRegex = new RegExp(`(src=["'])${this.escapeRegExp(oldName)}(["'])`, 'g');
-        const imgEncodedRegex = new RegExp(`(src=["'])${this.escapeRegExp(encodedOldName)}(["'])`, 'g');
+        const imgRegex = new RegExp(`(src\\s*=\\s*["'])(?:[^"']*\\/)?${this.escapeRegExp(oldName)}(["'])`, 'gi');
+        const imgEncodedRegex = new RegExp(`(src\\s*=\\s*["'])(?:[^"']*\\/)?${this.escapeRegExp(encodedOldName)}(["'])`, 'gi');
         
         const newPath = newFile.path;
         const encodedNewPath = encodeURIComponent(newPath).replace(/\(/g, "%28").replace(/\)/g, "%29");
@@ -66,21 +66,25 @@ export class FileOrganizer {
         newContent = newContent.replace(imgEncodedRegex, `$1${encodedNewPath}$2`);
 
         // 2. Handle WikiLinks and Markdown links
-        const wikiRegex = new RegExp(`(!?\\[\\[)${this.escapeRegExp(oldName)}(\\|.*?)?(\\]\\])`, 'g');
+        const wikiRegex = new RegExp(`(!?\\[\\[)(?:[^\\|\\]]*\\/)?${this.escapeRegExp(oldName)}(\\|.*?)?(\\]\\])`, 'g');
         const oldNameNoExt = oldName.substring(0, oldName.lastIndexOf('.'));
-        const wikiNoExtRegex = new RegExp(`(!?\\[\\[)${this.escapeRegExp(oldNameNoExt)}(\\|.*?)?(\\]\\])`, 'g');
+        const wikiNoExtRegex = new RegExp(`(!?\\[\\[)(?:[^\\|\\]]*\\/)?${this.escapeRegExp(oldNameNoExt)}(\\|.*?)?(\\]\\])`, 'g');
 
-        newContent = newContent.replace(wikiRegex, newLink);
-        newContent = newContent.replace(wikiNoExtRegex, newLink);
+        const replaceWiki = (match: string, p1: string, p2: string, p3: string) => {
+            const alias = p2 ? p2.substring(1) : undefined;
+            const link = this.app.fileManager.generateMarkdownLink(newFile, activeNote.path, undefined, alias);
+            return (p1.startsWith('!') && !link.startsWith('!') ? '!' : '') + link;
+        };
 
-        const mdRegex = new RegExp(`(\\]\\()${this.escapeRegExp(oldName)}(\\))`, 'g');
-        const mdEncodedRegex = new RegExp(`(\\]\\()${this.escapeRegExp(encodedOldName)}(\\))`, 'g');
+        newContent = newContent.replace(wikiRegex, replaceWiki);
+        newContent = newContent.replace(wikiNoExtRegex, replaceWiki);
+
+        const mdRegex = new RegExp(`(\\]\\()(?:[^\\)]*\\/)?${this.escapeRegExp(oldName)}(\\))`, 'g');
+        const mdEncodedRegex = new RegExp(`(\\]\\()(?:[^\\)]*\\/)?${this.escapeRegExp(encodedOldName)}(\\))`, 'g');
         
-        if (newLink.includes('](')) {
-            const newMdPath = newLink.match(/\((.*?)\)/)?.[1] || encodedNewPath;
-            newContent = newContent.replace(mdRegex, `$1${newMdPath}$2`);
-            newContent = newContent.replace(mdEncodedRegex, `$1${newMdPath}$2`);
-        }
+        const newMdPath = newLink.match(/\((.*?)\)/)?.[1] || encodedNewPath;
+        newContent = newContent.replace(mdRegex, `$1${newMdPath}$2`);
+        newContent = newContent.replace(mdEncodedRegex, `$1${newMdPath}$2`);
 
         if (content !== newContent) {
             editor.setValue(newContent);
