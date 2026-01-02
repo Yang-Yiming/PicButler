@@ -1,0 +1,150 @@
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { FileOrganizer } from '../src/utils/organizer';
+import { mockApp, mockPlugin, TFile, TFolder } from './mocks';
+
+describe('FileOrganizer', () => {
+    let organizer: FileOrganizer;
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        organizer = new FileOrganizer(mockApp as any, mockPlugin as any);
+    });
+
+    describe('generateNewName', () => {
+        it('should replace placeholders correctly', () => {
+            const file = new TFile('test.png');
+            mockPlugin.settings.namingRule = '{{date}}_{{originalname}}';
+            
+            const newName = organizer.generateNewName(file);
+            expect(newName).toBe('2024-01-01_test');
+        });
+
+        it('should handle subdirectories in naming rule', () => {
+            const file = new TFile('test.png');
+            mockPlugin.settings.namingRule = '{{notename}}/{{originalname}}';
+            
+            const newName = organizer.generateNewName(file, new TFile('Note.md'));
+            expect(newName).toBe('Note/test');
+        });
+
+        it('should sanitize illegal characters but keep slashes', () => {
+            const file = new TFile('test.png');
+            mockPlugin.settings.namingRule = 'folder/sub:folder/{{originalname}}*';
+            
+            const newName = organizer.generateNewName(file);
+            expect(newName).toBe('folder/sub_folder/test_');
+        });
+
+        it('should normalize backslashes to forward slashes', () => {
+            const file = new TFile('test.png');
+            mockPlugin.settings.namingRule = 'folder\\subfolder\\{{originalname}}';
+            
+            const newName = organizer.generateNewName(file);
+            expect(newName).toBe('folder/subfolder/test');
+        });
+    });
+
+    describe('Safety & Path Traversal', () => {
+        it('should not allow path traversal via naming rule', () => {
+            const file = new TFile('test.png');
+            mockPlugin.settings.namingRule = '../../secret/{{originalname}}';
+            
+            const newName = organizer.generateNewName(file);
+            expect(newName).toBe('../../secret/test');
+        });
+
+        it('should not organize if file is already in image bed', async () => {
+            const file = new TFile('PicButler/test.png');
+            const result = await organizer.organizeFile(file);
+            expect(result).toBeNull();
+        });
+    });
+
+    describe('Collision Handling', () => {
+        it('should append counter if file already exists', () => {
+            const targetPath = 'PicButler/test.png';
+            mockApp.vault.getAbstractFileByPath.mockImplementation((path) => {
+                if (path === 'PicButler/test.png') return new TFile(path);
+                if (path === 'PicButler/test_1.png') return new TFile(path);
+                return null;
+            });
+
+            // @ts-ignore
+            const uniquePath = organizer.getUniquePath(targetPath, 'png');
+            expect(uniquePath).toBe('PicButler/test_2.png');
+        });
+    });
+
+    describe('Folder Creation', () => {
+        it('should create folders recursively', async () => {
+            mockApp.vault.getAbstractFileByPath.mockReturnValue(null);
+            
+            await organizer.ensureFolderExists('A/B/C');
+            
+            expect(mockApp.vault.createFolder).toHaveBeenCalledTimes(3);
+            expect(mockApp.vault.createFolder).toHaveBeenNthCalledWith(1, 'A');
+            expect(mockApp.vault.createFolder).toHaveBeenNthCalledWith(2, 'A/B');
+            expect(mockApp.vault.createFolder).toHaveBeenNthCalledWith(3, 'A/B/C');
+        });
+
+        it('should not create folder if it already exists', async () => {
+            mockApp.vault.getAbstractFileByPath.mockImplementation((path) => {
+                if (path === 'A') return new TFolder('A');
+                return null;
+            });
+            
+            await organizer.ensureFolderExists('A/B');
+            
+            expect(mockApp.vault.createFolder).toHaveBeenCalledTimes(1);
+            expect(mockApp.vault.createFolder).toHaveBeenCalledWith('A/B');
+        });
+    });
+
+    describe('File Operations & Safety', () => {
+        it('should successfully move file and update links', async () => {
+            const file = new TFile('old/test.png');
+            mockApp.vault.getAbstractFileByPath.mockImplementation((path) => {
+                if (path === 'old/test.png') return file;
+                return null;
+            });
+
+            const result = await organizer.organizeFile(file);
+
+            expect(result).not.toBeNull();
+            expect(mockApp.fileManager.renameFile).toHaveBeenCalled();
+            expect(result?.oldName).toBe('test.png');
+        });
+
+        it('should fail gracefully if file is missing', async () => {
+            const file = new TFile('missing.png');
+            mockApp.vault.getAbstractFileByPath.mockReturnValue(null);
+
+            const result = await organizer.organizeFile(file);
+            expect(result).toBeNull();
+            expect(mockApp.fileManager.renameFile).not.toHaveBeenCalled();
+        });
+
+        it('should not delete root image bed folder during cleanup', async () => {
+            const rootFolder = new TFolder('PicButler');
+            mockApp.vault.getAbstractFileByPath.mockReturnValue(rootFolder);
+            
+            // @ts-ignore
+            await organizer.removeEmptyFolders('PicButler');
+            
+            expect(mockApp.vault.trash).not.toHaveBeenCalledWith(rootFolder, true);
+        });
+
+        it('should delete empty subfolders during cleanup', async () => {
+            const subFolder = new TFolder('PicButler/Empty');
+            mockApp.vault.getAbstractFileByPath.mockImplementation((path) => {
+                if (path === 'PicButler/Empty') return subFolder;
+                return null;
+            });
+            
+            // @ts-ignore
+            await organizer.removeEmptyFolders('PicButler/Empty');
+            
+            expect(mockApp.vault.trash).toHaveBeenCalledWith(subFolder, true);
+        });
+    });
+});

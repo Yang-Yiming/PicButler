@@ -44,62 +44,14 @@ export default class PicButlerPlugin extends Plugin {
 
 				const editor = activeView.editor;
 				const content = editor.getValue();
-				const resolvedLinks = this.app.metadataCache.resolvedLinks;
-				const attachments = resolvedLinks[activeFile.path] || {};
-				
-				const filesToProcess = new Set<TFile>();
-
-				// 1. Add files from resolved links
-				for (const path in attachments) {
-					const file = this.app.vault.getAbstractFileByPath(path);
-					if (file instanceof TFile && this.organizer.isAllowed(file)) {
-						filesToProcess.add(file);
-					}
-				}
-
-				// 2. Add files from <img> tags and other links that might not be in resolvedLinks
-				const links = this.organizer.getAllLinksInText(content);
-				for (const linkPath of links) {
-					const file = this.app.metadataCache.getFirstLinkpathDest(linkPath, activeFile.path);
-					if (file instanceof TFile && this.organizer.isAllowed(file)) {
-						filesToProcess.add(file);
-					}
-				}
+				const filesToProcess = this.organizer.getAttachmentsInNote(activeFile, content);
 
 				if (filesToProcess.size === 0) {
 					new Notice("No attachments found in this note.");
 					return;
 				}
 
-				let count = 0;
-				const processedFiles: { oldName: string, file: TFile }[] = [];
-
-				for (const file of filesToProcess) {
-					// Check again if it's already in the target folder to avoid unnecessary processing
-					if (file.path.startsWith(this.settings.imageBedPath)) continue;
-					
-					const result = await this.organizer.organizeFile(file, activeFile, editor, true);
-					if (result) {
-						processedFiles.push(result);
-						count++;
-					}
-				}
-
-				if (processedFiles.length > 0) {
-					let content = editor.getValue();
-					const selections = editor.listSelections();
-					const scrollInfo = editor.getScrollInfo();
-
-					for (const item of processedFiles) {
-						content = this.organizer.getUpdatedContent(content, item.oldName, item.file, activeFile);
-					}
-
-					editor.setValue(content);
-					editor.setSelections(selections);
-					editor.scrollTo(scrollInfo.left, scrollInfo.top);
-				}
-
-				new Notice(`PicButler: Organized ${count} attachments.`);
+				await this.organizer.organizeFiles(Array.from(filesToProcess), activeFile, editor);
 			}
 		});
 
@@ -108,6 +60,14 @@ export default class PicButlerPlugin extends Plugin {
 			name: 'Clear unused files in image bed',
 			callback: async () => {
 				await this.organizer.clearUnusedFiles();
+			}
+		});
+
+		this.addCommand({
+			id: 'reorganize-all-files',
+			name: 'Reorganize all files in image bed',
+			callback: async () => {
+				await this.organizer.reorganizeAllFiles();
 			}
 		});
 
@@ -135,30 +95,12 @@ export default class PicButlerPlugin extends Plugin {
 							.setIcon("image-plus")
 							.onClick(async () => {
 								const activeView = this.app.workspace.getActiveViewOfType(MarkdownView);
-								const activeFile = activeView?.file;
-								const editor = activeView?.editor;
-								
-								const processedFiles: { oldName: string, file: TFile }[] = [];
-
-								for (const file of mediaFiles) {
-									const result = await this.organizer.organizeFile(file, activeFile, editor, true);
-									if (result) {
-										processedFiles.push(result);
+								if (activeView && activeView.file) {
+									await this.organizer.organizeFiles(mediaFiles, activeView.file, activeView.editor);
+								} else {
+									for (const file of mediaFiles) {
+										await this.organizer.organizeFile(file);
 									}
-								}
-
-								if (editor && activeFile && processedFiles.length > 0) {
-									let content = editor.getValue();
-									const selections = editor.listSelections();
-									const scrollInfo = editor.getScrollInfo();
-
-									for (const item of processedFiles) {
-										content = this.organizer.getUpdatedContent(content, item.oldName, item.file, activeFile);
-									}
-
-									editor.setValue(content);
-									editor.setSelections(selections);
-									editor.scrollTo(scrollInfo.left, scrollInfo.top);
 								}
 							});
 					});
