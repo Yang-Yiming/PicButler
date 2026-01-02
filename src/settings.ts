@@ -45,12 +45,16 @@ export class PicButlerSettingTab extends PluginSettingTab {
 
 		new Setting(containerEl)
 			.setName("Naming Rule")
-			.setDesc("The rule for renaming files. Placeholders: {{date}}, {{time}}, {{originalname}}, {{notename}}, {{rand}}.")
+			.setDesc("The rule for renaming files. Use / for subfolders. Placeholders: {{date}}, {{time}}, {{originalname}}, {{notename}}, {{rand}}.")
 			.addText((text) =>
 				text
 					.setPlaceholder("{{date}}_{{originalname}}")
 					.setValue(this.plugin.settings.namingRule)
 					.onChange(async (value) => {
+						// Basic validation: prevent path traversal
+						if (value.includes("..")) {
+							return;
+						}
 						this.plugin.settings.namingRule = value;
 						await this.plugin.saveSettings();
 					})

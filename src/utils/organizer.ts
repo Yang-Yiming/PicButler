@@ -34,14 +34,16 @@ export class FileOrganizer {
             return null;
         }
 
-        // Ensure target folder exists
-        await this.ensureFolderExists(imageBedPath);
+        // Ensure target folder exists (including subfolders)
+        const targetFolder = targetPath.substring(0, targetPath.lastIndexOf("/"));
+        await this.ensureFolderExists(targetFolder);
 
         // Handle collision
         let finalPath = targetPath;
         let counter = 1;
         while (this.app.vault.getAbstractFileByPath(finalPath)) {
-            finalPath = normalizePath(`${imageBedPath}/${newName}_${counter}.${file.extension}`);
+            const pathWithoutExt = targetPath.substring(0, targetPath.lastIndexOf("."));
+            finalPath = normalizePath(`${pathWithoutExt}_${counter}.${file.extension}`);
             counter++;
         }
 
@@ -170,14 +172,32 @@ export class FileOrganizer {
             name = name.split(placeholder).join(value);
         }
 
-        // Clean up name to be a valid filename
-        return name.replace(/[\\/:*?"<>|]/g, "_");
+        // Normalize slashes and remove other illegal characters
+        name = name.replace(/\\/g, "/");
+        // Clean up name to be a valid path (allow / but not other illegal chars)
+        return name.replace(/[:*?"<>|]/g, "_");
     }
 
     async ensureFolderExists(path: string): Promise<void> {
-        const folder = this.app.vault.getAbstractFileByPath(path);
-        if (!folder) {
-            await this.app.vault.createFolder(path);
+        const normalizedPath = normalizePath(path);
+        const folder = this.app.vault.getAbstractFileByPath(normalizedPath);
+        
+        if (folder && folder instanceof TFolder) {
+            return;
+        }
+
+        // Recursive folder creation
+        const parts = normalizedPath.split("/");
+        let currentPath = "";
+        
+        for (const part of parts) {
+            currentPath = currentPath === "" ? part : `${currentPath}/${part}`;
+            const abstractFile = this.app.vault.getAbstractFileByPath(currentPath);
+            if (!abstractFile) {
+                await this.app.vault.createFolder(currentPath);
+            } else if (!(abstractFile instanceof TFolder)) {
+                throw new Error(`PicButler: Cannot create folder at ${currentPath} because a file already exists there.`);
+            }
         }
     }
 
@@ -242,9 +262,28 @@ export class FileOrganizer {
         }
 
         if (deletedCount > 0) {
+            // Clean up empty folders after deleting files
+            await this.removeEmptyFolders(imageBedPath);
             new Notice(`PicButler: Cleared ${deletedCount} unused files from image bed.`);
         } else {
             new Notice("PicButler: No unused files found in image bed.");
+        }
+    }
+
+    private async removeEmptyFolders(folderPath: string): Promise<void> {
+        const folder = this.app.vault.getAbstractFileByPath(folderPath);
+        if (!folder || !(folder instanceof TFolder)) return;
+
+        // Recursively check subfolders first
+        for (const child of folder.children) {
+            if (child instanceof TFolder) {
+                await this.removeEmptyFolders(child.path);
+            }
+        }
+
+        // After checking subfolders, if this folder is now empty and it's not the root image bed, delete it
+        if (folder.children.length === 0 && folderPath !== this.plugin.settings.imageBedPath) {
+            await this.app.vault.trash(folder, true);
         }
     }
 
