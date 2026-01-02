@@ -6,6 +6,8 @@ export class TFile {
     basename: string;
     extension: string;
     stat: { mtime: number; ctime: number; size: number };
+    vault: any;
+    parent: TFolder | null;
 
     constructor(path: string, mtime: number = Date.now()) {
         this.path = path;
@@ -15,6 +17,8 @@ export class TFile {
         this.extension = nameParts.pop() || '';
         this.basename = nameParts.join('.');
         this.stat = { mtime, ctime: mtime, size: 100 };
+        this.vault = mockApp.vault;
+        this.parent = null;
     }
 }
 
@@ -22,11 +26,42 @@ export class TFolder {
     path: string;
     name: string;
     children: (TFile | TFolder)[] = [];
+    vault: any;
+    parent: TFolder | null;
 
     constructor(path: string) {
         this.path = path;
         const parts = path.split('/');
         this.name = parts[parts.length - 1];
+        this.vault = mockApp.vault;
+        this.parent = null;
+    }
+
+    isRoot(): boolean {
+        return this.path === '/' || this.path === '';
+    }
+}
+
+export class Editor {
+    getValue = vi.fn();
+    setValue = vi.fn();
+    getSelection = vi.fn();
+    replaceSelection = vi.fn();
+    getCursor = vi.fn();
+    setCursor = vi.fn();
+    listSelections = vi.fn(() => []);
+    setSelections = vi.fn();
+    getScrollInfo = vi.fn(() => ({ left: 0, top: 0 }));
+    scrollTo = vi.fn();
+}
+
+export class MarkdownView {
+    file: TFile;
+    editor: Editor;
+
+    constructor(file: TFile, editor: Editor) {
+        this.file = file;
+        this.editor = editor;
     }
 }
 

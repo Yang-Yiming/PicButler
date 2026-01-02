@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { FileOrganizer } from '../src/utils/organizer';
-import { mockApp, mockPlugin, TFile, TFolder } from './mocks';
+import { mockApp, mockPlugin, TFile, TFolder, Editor } from './mocks';
 
 describe('FileOrganizer', () => {
     let organizer: FileOrganizer;
@@ -207,6 +207,33 @@ describe('FileOrganizer', () => {
             const content = '![](image.png)';
             const updated = organizer.getUpdatedContent(content, 'image.png', newFile, activeNote);
             expect(updated).toBe('![](PicButler/2024/image.png)');
+        });
+    });
+
+    describe('organizeFiles', () => {
+        it('should organize multiple files and update editor', async () => {
+            const file1 = new TFile('test1.png');
+            const file2 = new TFile('test2.png');
+            const activeNote = new TFile('Note.md');
+            const editor = new Editor();
+            editor.getValue.mockReturnValue('![[test1.png]] ![[test2.png]]');
+
+            mockApp.vault.getAbstractFileByPath.mockImplementation((path) => {
+                if (path === 'test1.png') return file1;
+                if (path === 'test2.png') return file2;
+                if (path === 'old/test1.png') return file1;
+                if (path === 'old/test2.png') return file2;
+                return null;
+            });
+            mockApp.fileManager.renameFile.mockResolvedValue(undefined);
+            mockApp.fileManager.generateMarkdownLink.mockImplementation((file) => `![[PicButler/2024/${file.name}]]`);
+
+            await organizer.organizeFiles([file1, file2], activeNote, editor as any);
+
+            expect(editor.setValue).toHaveBeenCalled();
+            const lastCall = editor.setValue.mock.calls[editor.setValue.mock.calls.length - 1][0];
+            expect(lastCall).toContain('PicButler/2024/test1.png');
+            expect(lastCall).toContain('PicButler/2024/test2.png');
         });
     });
 });
