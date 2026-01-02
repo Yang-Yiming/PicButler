@@ -147,4 +147,66 @@ describe('FileOrganizer', () => {
             expect(mockApp.vault.trash).toHaveBeenCalledWith(subFolder, true);
         });
     });
+
+    describe('getUpdatedContent', () => {
+        const activeNote = new TFile('Note.md');
+        const oldFile = new TFile('old/image.png');
+        const newFile = new TFile('PicButler/2024/image.png');
+
+        it('should update HTML img tags with double quotes', () => {
+            const content = '<img src="image.png" width=50%>';
+            const updated = organizer.getUpdatedContent(content, 'image.png', newFile, activeNote);
+            expect(updated).toBe('<img src="PicButler/2024/image.png" width=50%>');
+        });
+
+        it('should handle the user reported case with width attribute', () => {
+            const content = '<img src="attachments/test.png" width=50%>';
+            const updated = organizer.getUpdatedContent(content, 'test.png', newFile, activeNote);
+            expect(updated).toBe('<img src="PicButler/2024/image.png" width=50%>');
+        });
+
+        it('should update HTML img tags with single quotes', () => {
+            const content = "<img src='image.png' width=50%>";
+            const updated = organizer.getUpdatedContent(content, 'image.png', newFile, activeNote);
+            expect(updated).toBe("<img src='PicButler/2024/image.png' width=50%>");
+        });
+
+        it('should update HTML img tags without quotes', () => {
+            const content = '<img src=image.png width=50%>';
+            const updated = organizer.getUpdatedContent(content, 'image.png', newFile, activeNote);
+            expect(updated).toBe('<img src=PicButler/2024/image.png width=50%>');
+        });
+
+        it('should update HTML img tags with path prefix', () => {
+            const content = '<img src="attachments/image.png" width=50%>';
+            const updated = organizer.getUpdatedContent(content, 'image.png', newFile, activeNote);
+            expect(updated).toBe('<img src="PicButler/2024/image.png" width=50%>');
+        });
+
+        it('should update HTML a tags href', () => {
+            const content = '<a href="image.png">Link</a>';
+            const updated = organizer.getUpdatedContent(content, 'image.png', newFile, activeNote);
+            expect(updated).toBe('<a href="PicButler/2024/image.png">Link</a>');
+        });
+
+        it('should update encoded filenames in HTML', () => {
+            const content = '<img src="image%20(1).png">';
+            const fileWithSpace = new TFile('PicButler/image (1).png');
+            const updated = organizer.getUpdatedContent(content, 'image (1).png', fileWithSpace, activeNote);
+            expect(updated).toContain('image%20%281%29.png');
+        });
+
+        it('should update WikiLinks', () => {
+            const content = '![[image.png]]';
+            mockApp.fileManager.generateMarkdownLink.mockReturnValue('![[PicButler/2024/image.png]]');
+            const updated = organizer.getUpdatedContent(content, 'image.png', newFile, activeNote);
+            expect(updated).toBe('![[PicButler/2024/image.png]]');
+        });
+
+        it('should update Markdown links', () => {
+            const content = '![](image.png)';
+            const updated = organizer.getUpdatedContent(content, 'image.png', newFile, activeNote);
+            expect(updated).toBe('![](PicButler/2024/image.png)');
+        });
+    });
 });

@@ -5,7 +5,7 @@ export class FileOrganizer {
     app: App;
     plugin: PicButlerPlugin;
 
-    private readonly LINK_REGEX = /(?:src|href)\s*=\s*["']?([^"'\s>]+)["']?|!?\[\[([^\]\|#^]+)(?:[\|#^][^\]]*)?\]\]|!?\[[^\]]*\]\(([^)]+)\)/gi;
+    private readonly LINK_REGEX = /(?:src|href)\s*=\s*(?:["']([^"'>]*?)["']|([^"'\s>]+))|!?\[\[([^\]\|#^]+)(?:[\|#^][^\]]*)?\]\]|!?\[[^\]]*\]\(([^)]+)\)/gi;
     private readonly SAFETY_BUFFER = 60 * 1000; // 1 minute safety buffer
 
     constructor(app: App, plugin: PicButlerPlugin) {
@@ -138,7 +138,7 @@ export class FileOrganizer {
         const links: string[] = [];
         let match;
         while ((match = this.LINK_REGEX.exec(content)) !== null) {
-            const linkPath = match[1] || match[2] || match[3];
+            const linkPath = match[1] || match[2] || match[3] || match[4];
             if (linkPath) {
                 const cleanPath = linkPath.split(/[?#]/)[0];
                 if (cleanPath) {
@@ -161,9 +161,10 @@ export class FileOrganizer {
         if (!activeNote) return content;
         
         const encodedOldName = encodeURIComponent(oldName).replace(/\(/g, "%28").replace(/\)/g, "%29");
+        const encodedOldNameStandard = encodeURIComponent(oldName);
         const oldNameNoExt = oldName.substring(0, oldName.lastIndexOf('.'));
         const newPath = newFile.path;
-        const encodedNewPath = encodeURIComponent(newPath).replace(/\(/g, "%28").replace(/\)/g, "%29");
+        const encodedNewPath = newPath.split('/').map(p => encodeURIComponent(p).replace(/\(/g, "%28").replace(/\)/g, "%29")).join('/');
         const newLink = this.app.fileManager.generateMarkdownLink(newFile, activeNote.path);
         const newMdPath = newLink.match(/\((.*?)\)/)?.[1] || encodedNewPath;
 
@@ -171,9 +172,10 @@ export class FileOrganizer {
 
         // Define replacement rules: [regex, replacement]
         const replacements: [RegExp, string | ((match: string, ...args: any[]) => string)][ ] = [
-            // 1. HTML img tags
-            [new RegExp(`(src\\s*=\\s*["'])(?:[^"']*\\/)?${this.escapeRegExp(oldName)}(["'])`, 'gi'), `$1${newPath}$2`],
-            [new RegExp(`(src\\s*=\\s*["'])(?:[^"']*\\/)?${this.escapeRegExp(encodedOldName)}(["'])`, 'gi'), `$1${encodedNewPath}$2`],
+            // 1. HTML tags (img src, a href, etc.)
+            [new RegExp(`((?:src|href)\\s*=\\s*)(["']?)(?:[^"'>]*?/)?${this.escapeRegExp(oldName)}\\2(?=[\\s>])`, 'gi'), `$1$2${newPath}$2`],
+            [new RegExp(`((?:src|href)\\s*=\\s*)(["']?)(?:[^"'>]*?/)?${this.escapeRegExp(encodedOldName)}\\2(?=[\\s>])`, 'gi'), `$1$2${encodedNewPath}$2`],
+            [new RegExp(`((?:src|href)\\s*=\\s*)(["']?)(?:[^"'>]*?/)?${this.escapeRegExp(encodedOldNameStandard)}\\2(?=[\\s>])`, 'gi'), `$1$2${encodedNewPath}$2`],
             
             // 2. WikiLinks
             [new RegExp(`(!?\\[\\[)(?:[^\\|\\]]*\\/)?${this.escapeRegExp(oldName)}(\\|.*?)?(\\]\\])`, 'g'), (match, p1, p2, p3) => {
