@@ -1,4 +1,4 @@
-import { App, PluginSettingTab, Setting } from "obsidian";
+import { App, PluginSettingTab, Setting, Notice } from "obsidian";
 import PicButlerPlugin from "./main";
 import { FolderSuggest } from "./ui/folder-suggest";
 
@@ -7,6 +7,7 @@ export interface PicButlerSettings {
 	namingRule: string;
 	autoProcessPasted: boolean;
 	allowedExtensions: string[];
+	enableGui: boolean;
 }
 
 export const DEFAULT_SETTINGS: PicButlerSettings = {
@@ -14,6 +15,7 @@ export const DEFAULT_SETTINGS: PicButlerSettings = {
 	namingRule: "{{date}}_{{originalname}}",
 	autoProcessPasted: true,
 	allowedExtensions: ["png", "jpg", "jpeg", "gif", "svg", "webp", "mp4", "webm", "ogg", "mp3", "wav", "pdf"],
+	enableGui: true,
 };
 
 export class PicButlerSettingTab extends PluginSettingTab {
@@ -29,6 +31,19 @@ export class PicButlerSettingTab extends PluginSettingTab {
 
 		containerEl.empty();
 		containerEl.createEl("h2", { text: "PicButler Settings" });
+
+		new Setting(containerEl)
+			.setName("Enable GUI")
+			.setDesc("Enable the image bed GUI in the left sidebar. Requires reload to take full effect.")
+			.addToggle((toggle) =>
+				toggle
+					.setValue(this.plugin.settings.enableGui)
+					.onChange(async (value) => {
+						this.plugin.settings.enableGui = value;
+						await this.plugin.saveSettings();
+						new Notice("PicButler: Please reload Obsidian or restart the plugin for GUI changes to take effect.");
+					})
+			);
 
 		new Setting(containerEl)
 			.setName("Image Bed Path")

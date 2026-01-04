@@ -1,8 +1,114 @@
-/*
+/* PicButler Image Bed Styles */
 
-This CSS file will be included with your plugin, and
-available in the app when your plugin is enabled.
+.picbutler-image-bed-container {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    padding: 10px;
+    overflow-y: auto;
+}
 
-If your plugin does not need CSS, delete this file.
+.picbutler-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 20px;
+    padding: 10px 20px;
+    background-color: var(--background-secondary);
+    border-radius: 12px;
+    border: 1px solid var(--background-modifier-border);
+}
 
-*/
+.picbutler-header h4 {
+    margin: 0;
+    font-size: 1.2em;
+    font-weight: 600;
+}
+
+.picbutler-actions button {
+    font-size: 0.8em;
+    padding: 4px 8px;
+}
+
+.picbutler-image-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+    gap: 20px;
+    padding: 10px;
+}
+
+.picbutler-image-item {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    cursor: pointer;
+    transition: all 0.2s ease-in-out;
+    background-color: var(--background-primary);
+    border-radius: 12px;
+    padding: 8px;
+    border: 1px solid transparent;
+}
+
+.picbutler-image-item:hover {
+    transform: translateY(-4px);
+    border-color: var(--interactive-accent);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+}
+
+.picbutler-image-wrapper {
+    aspect-ratio: 1 / 1;
+    width: 100%;
+    border-radius: 8px;
+    overflow: hidden;
+    background-color: var(--background-secondary);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid var(--background-modifier-border);
+}
+
+.picbutler-image-wrapper img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.picbutler-image-name {
+    font-size: 0.7em;
+    text-align: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--text-muted);
+}
+
+.picbutler-delete-icon {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    background-color: rgba(0, 0, 0, 0.5);
+    color: white;
+    border-radius: 4px;
+    padding: 4px;
+    display: none;
+    z-index: 10;
+    transition: background-color 0.2s ease;
+}
+
+.picbutler-delete-icon:hover {
+    background-color: var(--text-error);
+}
+
+.picbutler-image-item:hover .picbutler-delete-icon {
+    display: flex;
+}
+
+.picbutler-empty-state {
+    grid-column: 1 / -1;
+    text-align: center;
+    padding: 40px 20px;
+    color: var(--text-muted);
+    font-style: italic;
+}
+

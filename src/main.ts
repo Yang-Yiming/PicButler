@@ -1,6 +1,7 @@
-import { Plugin, TFile, Notice, MarkdownView } from 'obsidian';
+import { Plugin, TFile, Notice, MarkdownView, WorkspaceLeaf } from 'obsidian';
 import { DEFAULT_SETTINGS, PicButlerSettings, PicButlerSettingTab } from "./settings";
 import { FileOrganizer } from "./utils/organizer";
+import { ImageBedView, VIEW_TYPE_IMAGE_BED } from "./ui/image-bed-view";
 
 export default class PicButlerPlugin extends Plugin {
 	settings: PicButlerSettings;
@@ -14,6 +15,25 @@ export default class PicButlerPlugin extends Plugin {
 
 		// This adds a settings tab so the user can configure various aspects of the plugin
 		this.addSettingTab(new PicButlerSettingTab(this.app, this));
+
+		if (this.settings.enableGui) {
+			this.registerView(
+				VIEW_TYPE_IMAGE_BED,
+				(leaf) => new ImageBedView(leaf, this)
+			);
+
+			this.addRibbonIcon("image-plus", "PicButler Image Bed", () => {
+				this.activateView();
+			});
+
+			this.addCommand({
+				id: 'open-image-bed',
+				name: 'Open image bed',
+				callback: () => {
+					this.activateView();
+				}
+			});
+		}
 
 		this.addCommand({
 			id: 'organize-active-file',
@@ -152,6 +172,34 @@ export default class PicButlerPlugin extends Plugin {
 	async saveSettings() {
 		this.updateExtensionsSet();
 		await this.saveData(this.settings);
+	}
+
+	async activateView() {
+		const { workspace } = this.app;
+
+		let leaf: WorkspaceLeaf | null = null;
+		const leaves = workspace.getLeavesOfType(VIEW_TYPE_IMAGE_BED);
+
+		if (leaves.length > 0) {
+			const existingLeaf = leaves[0];
+			if (existingLeaf) {
+				// If it's in the sidebar, detach it so we can open it in the main area
+				if (existingLeaf.getRoot() !== workspace.rootSplit) {
+					existingLeaf.detach();
+				} else {
+					leaf = existingLeaf;
+				}
+			}
+		}
+
+		if (!leaf) {
+			leaf = workspace.getLeaf(true);
+			await leaf.setViewState({ type: VIEW_TYPE_IMAGE_BED, active: true });
+		}
+
+		if (leaf) {
+			workspace.revealLeaf(leaf);
+		}
 	}
 
 	updateExtensionsSet() {
