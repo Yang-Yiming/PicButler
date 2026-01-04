@@ -34,14 +34,13 @@ export class PicButlerSettingTab extends PluginSettingTab {
 
 		new Setting(containerEl)
 			.setName("Enable GUI")
-			.setDesc("Enable the image bed GUI in the left sidebar. Requires reload to take full effect.")
+			.setDesc("Enable the image bed GUI in the left sidebar.")
 			.addToggle((toggle) =>
 				toggle
 					.setValue(this.plugin.settings.enableGui)
 					.onChange(async (value) => {
 						this.plugin.settings.enableGui = value;
 						await this.plugin.saveSettings();
-						new Notice("PicButler: Please reload Obsidian or restart the plugin for GUI changes to take effect.");
 					})
 			);
 

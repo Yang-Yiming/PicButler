@@ -1,7 +1,5 @@
 import { ItemView, WorkspaceLeaf, TFile, TFolder, Notice, Menu, normalizePath } from "obsidian";
-import PicButlerPlugin from "../main";
-
-export const VIEW_TYPE_IMAGE_BED = "picbutler-image-bed-view";
+import PicButlerPlugin, { VIEW_TYPE_IMAGE_BED } from "../main";
 
 export class ImageBedView extends ItemView {
     plugin: PicButlerPlugin;

@@ -1,12 +1,15 @@
 import { Plugin, TFile, Notice, MarkdownView, WorkspaceLeaf } from 'obsidian';
 import { DEFAULT_SETTINGS, PicButlerSettings, PicButlerSettingTab } from "./settings";
 import { FileOrganizer } from "./utils/organizer";
-import { ImageBedView, VIEW_TYPE_IMAGE_BED } from "./ui/image-bed-view";
+
+export const VIEW_TYPE_IMAGE_BED = "picbutler-image-bed-view";
 
 export default class PicButlerPlugin extends Plugin {
 	settings: PicButlerSettings;
 	organizer: FileOrganizer;
 	allowedExtensionsSet: Set<string>;
+	ribbonIconEl: HTMLElement | null = null;
+	private guiRegistered = false;
 
 	async onload() {
 		await this.loadSettings();
@@ -17,23 +20,24 @@ export default class PicButlerPlugin extends Plugin {
 		this.addSettingTab(new PicButlerSettingTab(this.app, this));
 
 		if (this.settings.enableGui) {
-			this.registerView(
-				VIEW_TYPE_IMAGE_BED,
-				(leaf) => new ImageBedView(leaf, this)
-			);
-
-			this.addRibbonIcon("image-plus", "PicButler Image Bed", () => {
-				this.activateView();
-			});
-
-			this.addCommand({
-				id: 'open-image-bed',
-				name: 'Open image bed',
-				callback: () => {
-					this.activateView();
-				}
-			});
+			await this.initGui();
 		}
+
+		this.addCommand({
+			id: 'open-image-bed',
+			name: 'Open image bed',
+			checkCallback: (checking: boolean) => {
+				if (this.settings.enableGui) {
+					if (!checking) {
+						this.activateView();
+					}
+					return true;
+				}
+				return false;
+			}
+		});
+
+		this.refreshRibbonIcon();
 
 		this.addCommand({
 			id: 'organize-active-file',
@@ -172,9 +176,44 @@ export default class PicButlerPlugin extends Plugin {
 	async saveSettings() {
 		this.updateExtensionsSet();
 		await this.saveData(this.settings);
+		if (this.settings.enableGui) {
+			await this.initGui();
+		}
+		this.refreshRibbonIcon();
+	}
+
+	async initGui() {
+		if (this.guiRegistered) return;
+		const { ImageBedView } = await import("./ui/image-bed-view");
+		this.registerView(
+			VIEW_TYPE_IMAGE_BED,
+			(leaf) => new ImageBedView(leaf, this)
+		);
+		this.guiRegistered = true;
+	}
+
+	refreshRibbonIcon() {
+		if (this.settings.enableGui) {
+			if (!this.ribbonIconEl) {
+				this.ribbonIconEl = this.addRibbonIcon("image-plus", "PicButler Image Bed", () => {
+					this.activateView();
+				});
+			}
+		} else {
+			if (this.ribbonIconEl) {
+				this.ribbonIconEl.remove();
+				this.ribbonIconEl = null;
+			}
+		}
 	}
 
 	async activateView() {
+		if (this.settings.enableGui) {
+			await this.initGui();
+		} else {
+			return;
+		}
+
 		const { workspace } = this.app;
 
 		let leaf: WorkspaceLeaf | null = null;
