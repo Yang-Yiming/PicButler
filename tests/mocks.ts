@@ -111,5 +111,6 @@ export const mockPlugin = {
         allowedExtensions: ["png", "jpg", "jpeg"],
         autoProcessPasted: true,
     },
+    allowedExtensionsSet: new Set(["png", "jpg", "jpeg"]),
     saveSettings: vi.fn(),
 };

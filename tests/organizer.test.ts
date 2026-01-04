@@ -187,58 +187,97 @@ describe('FileOrganizer', () => {
 
         it('should update HTML img tags with double quotes', () => {
             const content = '<img src="image.png" width=50%>';
-            const updated = getUpdatedContent(content, 'image.png', newFile, activeNote, genLink);
+            const updated = getUpdatedContent(content, 'image.png', newFile, activeNote, genLink, oldFile.path);
             expect(updated).toBe('<img src="PicButler/2024/image.png" width=50%>');
         });
 
         it('should handle the user reported case with width attribute', () => {
             const content = '<img src="attachments/test.png" width=50%>';
-            const updated = getUpdatedContent(content, 'test.png', newFile, activeNote, genLink);
+            const updated = getUpdatedContent(content, 'test.png', newFile, activeNote, genLink, 'attachments/test.png');
             expect(updated).toBe('<img src="PicButler/2024/image.png" width=50%>');
         });
 
         it('should update HTML img tags with single quotes', () => {
             const content = "<img src='image.png' width=50%>";
-            const updated = getUpdatedContent(content, 'image.png', newFile, activeNote, genLink);
+            const updated = getUpdatedContent(content, 'image.png', newFile, activeNote, genLink, oldFile.path);
             expect(updated).toBe("<img src='PicButler/2024/image.png' width=50%>");
         });
 
         it('should update HTML img tags without quotes', () => {
             const content = '<img src=image.png width=50%>';
-            const updated = getUpdatedContent(content, 'image.png', newFile, activeNote, genLink);
+            const updated = getUpdatedContent(content, 'image.png', newFile, activeNote, genLink, oldFile.path);
             expect(updated).toBe('<img src=PicButler/2024/image.png width=50%>');
         });
 
         it('should update HTML img tags with path prefix', () => {
             const content = '<img src="attachments/image.png" width=50%>';
-            const updated = getUpdatedContent(content, 'image.png', newFile, activeNote, genLink);
+            const updated = getUpdatedContent(content, 'image.png', newFile, activeNote, genLink, 'attachments/image.png');
             expect(updated).toBe('<img src="PicButler/2024/image.png" width=50%>');
         });
 
         it('should update HTML a tags href', () => {
             const content = '<a href="image.png">Link</a>';
-            const updated = getUpdatedContent(content, 'image.png', newFile, activeNote, genLink);
+            const updated = getUpdatedContent(content, 'image.png', newFile, activeNote, genLink, oldFile.path);
             expect(updated).toBe('<a href="PicButler/2024/image.png">Link</a>');
         });
 
         it('should update encoded filenames in HTML', () => {
             const content = '<img src="image%20(1).png">';
             const fileWithSpace = new TFile('PicButler/image (1).png');
-            const updated = getUpdatedContent(content, 'image (1).png', fileWithSpace, activeNote, genLink);
+            const updated = getUpdatedContent(content, 'image (1).png', fileWithSpace, activeNote, genLink, 'old/image (1).png');
             expect(updated).toContain('image%20%281%29.png');
         });
 
         it('should update WikiLinks', () => {
             const content = '![[image.png]]';
             mockApp.fileManager.generateMarkdownLink.mockReturnValue('![[PicButler/2024/image.png]]');
-            const updated = getUpdatedContent(content, 'image.png', newFile, activeNote, genLink);
+            const updated = getUpdatedContent(content, 'image.png', newFile, activeNote, genLink, oldFile.path);
             expect(updated).toBe('![[PicButler/2024/image.png]]');
         });
 
         it('should update Markdown links', () => {
             const content = '![](image.png)';
-            const updated = getUpdatedContent(content, 'image.png', newFile, activeNote, genLink);
+            const updated = getUpdatedContent(content, 'image.png', newFile, activeNote, genLink, oldFile.path);
             expect(updated).toBe('![](PicButler/2024/image.png)');
+        });
+
+        it('should NOT update links with partial filename matches', () => {
+            const content = '![](another-image.png) ![[prefix-image.png]] <img src="folder/sub-image.png"> ![](folder/another-image.png) ![[folder/prefix-image.png]]';
+            const updated = getUpdatedContent(content, 'image.png', newFile, activeNote, genLink, oldFile.path);
+            expect(updated).toBe('![](another-image.png) ![[prefix-image.png]] <img src="folder/sub-image.png"> ![](folder/another-image.png) ![[folder/prefix-image.png]]');
+        });
+
+        it('should only update matching path when same basename exists elsewhere', () => {
+            mockApp.fileManager.generateMarkdownLink.mockImplementation((file) => `[[${file.path}]]`);
+            const content = '![[assets/image.png]] ![[images/image.png]]';
+            const updated = getUpdatedContent(content, 'image.png', newFile, activeNote, genLink, 'assets/image.png');
+            expect(updated).toBe('![[PicButler/2024/image.png]] ![[images/image.png]]');
+        });
+    });
+
+    describe('clearUnusedFiles', () => {
+        it('should keep files referenced via resolvedLinks', async () => {
+            const imageFolder = new TFolder('PicButler');
+            const usedFile = new TFile('PicButler/used.png', Date.now() - 120000);
+            imageFolder.children = [usedFile];
+
+            mockApp.vault.getAbstractFileByPath.mockImplementation((path) => {
+                if (path === 'PicButler') return imageFolder;
+                if (path === 'PicButler/used.png') return usedFile;
+                return null;
+            });
+
+            mockApp.metadataCache.resolvedLinks = {
+                'Note.md': { 'PicButler/used.png': 1 },
+            } as any;
+            mockApp.metadataCache.getFirstLinkpathDest.mockImplementation((linkPath) => {
+                if (linkPath === 'PicButler/used.png') return usedFile;
+                return null;
+            });
+
+            await organizer.clearUnusedFiles();
+
+            expect(mockApp.vault.trash).not.toHaveBeenCalled();
         });
     });
 

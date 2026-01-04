@@ -5,9 +5,11 @@ import { FileOrganizer } from "./utils/organizer";
 export default class PicButlerPlugin extends Plugin {
 	settings: PicButlerSettings;
 	organizer: FileOrganizer;
+	allowedExtensionsSet: Set<string>;
 
 	async onload() {
 		await this.loadSettings();
+		this.updateExtensionsSet();
 		this.organizer = new FileOrganizer(this.app, this);
 
 		// This adds a settings tab so the user can configure various aspects of the plugin
@@ -128,14 +130,10 @@ export default class PicButlerPlugin extends Plugin {
 						const content = editor.getValue();
 
 						// Check if the file is referenced in the editor
-						// We check for the filename, basename and their encoded versions
-						const fileName = file.name;
-						const fileBaseName = file.basename;
-						const encodedFileName = encodeURIComponent(fileName).replace(/\(/g, "%28").replace(/\)/g, "%29");
-						const encodedBaseName = encodeURIComponent(fileBaseName).replace(/\(/g, "%28").replace(/\)/g, "%29");
+						const links = this.organizer.getAttachmentsInNote(activeFile, content);
+						const isLinked = Array.from(links).some(f => f.path === file.path);
 
-						if (content.includes(fileName) || content.includes(encodedFileName) || 
-							content.includes(fileBaseName) || content.includes(encodedBaseName)) {
+						if (isLinked) {
 							await this.organizer.organizeFile(file, activeFile, editor);
 						}
 					}, 600);
@@ -152,6 +150,11 @@ export default class PicButlerPlugin extends Plugin {
 	}
 
 	async saveSettings() {
+		this.updateExtensionsSet();
 		await this.saveData(this.settings);
+	}
+
+	updateExtensionsSet() {
+		this.allowedExtensionsSet = new Set(this.settings.allowedExtensions.map(ext => ext.toLowerCase()));
 	}
 }

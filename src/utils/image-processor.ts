@@ -28,7 +28,12 @@ export function getAllLinksInText(content: string): string[] {
         if (linkPath) {
             const cleanPath = linkPath.split(/[?#]/)[0];
             if (cleanPath) {
-                links.push(decodeURIComponent(cleanPath));
+                try {
+                    links.push(decodeURIComponent(cleanPath));
+                } catch (e) {
+                    // If decoding fails, use the raw path
+                    links.push(cleanPath);
+                }
             }
         }
     }
@@ -76,7 +81,8 @@ export function getUpdatedContent(
     oldName: string,
     newFile: TFile,
     activeNote: TFile,
-    generateMarkdownLink: (file: TFile, sourcePath: string, subpath?: string, alias?: string) => string
+    generateMarkdownLink: (file: TFile, sourcePath: string, subpath?: string, alias?: string) => string,
+    oldPath?: string,
 ): string {
     const encodedOldName = encodeURIComponent(oldName).replace(/\(/g, "%28").replace(/\)/g, "%29");
     const encodedOldNameStandard = encodeURIComponent(oldName);
@@ -87,39 +93,54 @@ export function getUpdatedContent(
     const newLink = generateMarkdownLink(newFile, activeNote.path);
     const newMdPath = newLink.match(/\((.*?)\)/)?.[1] || encodedNewPath;
 
+    const normalizedOldPath = oldPath ? oldPath.replace(/\\/g, "/") : undefined;
+
+    const shouldReplace = (rawLink: string): boolean => {
+        if (!rawLink) return false;
+        const basePart = rawLink.split(/[?#]/)[0];
+        if (!basePart) return false;
+        const base = basePart.replace(/\\/g, "/");
+        const decoded = (() => {
+            try { return decodeURIComponent(base); } catch { return base; }
+        })();
+
+        if (normalizedOldPath) {
+            if (decoded.includes("/")) {
+                return decoded === normalizedOldPath;
+            }
+            // No path info, fall back to basename match
+            return decoded === oldName;
+        }
+
+        const basename = decoded.split("/").pop();
+        return basename === oldName;
+    };
+
     let newContent = content;
 
-    // Define replacement rules: [regex, replacement]
-    const replacements: [RegExp, string | ((match: string, ...args: any[]) => string)][ ] = [
-        // 1. HTML tags (img src, a href, etc.)
-        [new RegExp(`((?:src|href)\\s*=\\s*)(["']?)(?:[^"'>]*?/)?${escapeRegExp(oldName)}\\2(?=[\\s>])`, 'gi'), `$1$2${newPath}$2`],
-        [new RegExp(`((?:src|href)\\s*=\\s*)(["']?)(?:[^"'>]*?/)?${escapeRegExp(encodedOldName)}\\2(?=[\\s>])`, 'gi'), `$1$2${encodedNewPath}$2`],
-        [new RegExp(`((?:src|href)\\s*=\\s*)(["']?)(?:[^"'>]*?/)?${escapeRegExp(encodedOldNameStandard)}\\2(?=[\\s>])`, 'gi'), `$1$2${encodedNewPath}$2`],
-        
-        // 2. WikiLinks
-        [new RegExp(`(!?\\[\\[)(?:[^\\|\\]]*\\/)?${escapeRegExp(oldName)}(\\|.*?)?(\\]\\])`, 'g'), (match, p1, p2, p3) => {
-            const alias = p2 ? p2.substring(1) : undefined;
-            const link = generateMarkdownLink(newFile, activeNote.path, undefined, alias);
-            return (p1.startsWith('!') && !link.startsWith('!') ? '!' : '') + link;
-        }],
-        [new RegExp(`(!?\\[\\[)(?:[^\\|\\]]*\\/)?${escapeRegExp(oldNameNoExt)}(\\|.*?)?(\\]\\])`, 'g'), (match, p1, p2, p3) => {
-            const alias = p2 ? p2.substring(1) : undefined;
-            const link = generateMarkdownLink(newFile, activeNote.path, undefined, alias);
-            return (p1.startsWith('!') && !link.startsWith('!') ? '!' : '') + link;
-        }],
+    // 1. HTML tags (img src, a href, etc.)
+    newContent = newContent.replace(/((?:src|href)\s*=\s*)(["']?)([^"'>\s]+)(\2?)/gi, (match, p1: string, p2: string, url: string) => {
+        if (!shouldReplace(url)) return match;
+        const useEncoded = url.includes("%") || url !== decodeURIComponent(url);
+        const replacementPath = useEncoded ? encodedNewPath : newPath;
+        return `${p1}${p2}${replacementPath}${p2}`;
+    });
 
-        // 3. Markdown links
-        [new RegExp(`(\\]\\()(?:[^\\)]*\\/)?${escapeRegExp(oldName)}(\\))`, 'g'), `$1${newMdPath}$2`],
-        [new RegExp(`(\\]\\()(?:[^\\)]*\\/)?${escapeRegExp(encodedOldName)}(\\))`, 'g'), `$1${newMdPath}$2`]
-    ];
+    // 2. WikiLinks
+    newContent = newContent.replace(/(!?\[\[)([^\]|#]+)(\|.*?)?(\]\])/g, (match, p1: string, target: string, aliasPart: string | undefined, p4: string) => {
+        if (!shouldReplace(target)) return match;
+        const alias = aliasPart ? aliasPart.substring(1) : undefined;
+        const link = generateMarkdownLink(newFile, activeNote.path, undefined, alias);
+        return (p1.startsWith('!') && !link.startsWith('!') ? '!' : '') + link;
+    });
 
-    for (const [regex, replacement] of replacements) {
-        newContent = newContent.replace(regex, replacement as any);
-    }
+    // 3. Markdown links
+    newContent = newContent.replace(/(\]\()([^\)]*)(\))/g, (match, p1: string, target: string, p3: string) => {
+        if (!shouldReplace(target)) return match;
+        const useEncoded = target.includes("%") || target !== decodeURIComponent(target);
+        const replacementPath = useEncoded ? encodedNewPath : newMdPath;
+        return `${p1}${replacementPath}${p3}`;
+    });
 
     return newContent;
-}
-
-export function isFileAllowed(file: TFile, allowedExtensions: string[]): boolean {
-    return allowedExtensions.includes(file.extension.toLowerCase());
 }

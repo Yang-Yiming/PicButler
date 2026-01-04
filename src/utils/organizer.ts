@@ -1,6 +1,6 @@
 import { App, TFile, normalizePath, Notice, Editor, TFolder } from "obsidian";
 import PicButlerPlugin from "../main";
-import { getAllLinksInText, generateNewName, getUpdatedContent, isFileAllowed } from "./image-processor";
+import { getAllLinksInText, generateNewName, getUpdatedContent } from "./image-processor";
 
 export class FileOrganizer {
     app: App;
@@ -13,7 +13,7 @@ export class FileOrganizer {
         this.plugin = plugin;
     }
 
-    async organizeFile(file: TFile, activeNote?: TFile | null, editor?: Editor, skipEditorUpdate: boolean = false): Promise<{ oldName: string, file: TFile } | null> {
+    async organizeFile(file: TFile, activeNote?: TFile | null, editor?: Editor, skipEditorUpdate: boolean = false): Promise<{ oldName: string, oldPath: string, file: TFile } | null> {
         if (!this.isAllowed(file)) return null;
 
         if (!this.app.vault.getAbstractFileByPath(file.path)) {
@@ -27,6 +27,7 @@ export class FileOrganizer {
         }
 
         const oldName = file.name;
+        const oldPath = file.path;
         const newName = generateNewName(file, this.plugin.settings.namingRule, activeNote);
         const targetPath = normalizePath(`${imageBedPath}/${newName}.${file.extension}`);
 
@@ -41,11 +42,15 @@ export class FileOrganizer {
             await this.app.fileManager.renameFile(file, finalPath);
             
             if (editor && activeNote && !skipEditorUpdate) {
-                this.replaceLinkInEditor(editor, oldName, file, activeNote);
+                try {
+                    this.replaceLinkInEditor(editor, oldName, oldPath, file, activeNote);
+                } catch (updateError) {
+                    console.error("PicButler: Link update failed after rename", updateError);
+                }
             }
 
             new Notice(`PicButler: Moved ${oldName} to ${finalPath}`);
-            return { oldName, file };
+            return { oldName, oldPath, file };
         } catch (error) {
             console.error("PicButler: Error moving file", error);
             new Notice(`PicButler: Failed to move ${oldName}. ${error instanceof Error ? error.message : String(error)}`);
@@ -54,7 +59,7 @@ export class FileOrganizer {
     }
 
     async organizeFiles(files: TFile[], activeNote: TFile, editor: Editor): Promise<void> {
-        const processedFiles: { oldName: string, file: TFile }[] = [];
+        const processedFiles: { oldName: string, oldPath: string, file: TFile }[] = [];
 
         for (const file of files) {
             const result = await this.organizeFile(file, activeNote, editor, true);
@@ -71,15 +76,25 @@ export class FileOrganizer {
             for (const item of processedFiles) {
                 content = getUpdatedContent(
                     content, 
-                    item.oldName, 
-                    item.file, 
-                    activeNote, 
-                    this.app.fileManager.generateMarkdownLink.bind(this.app.fileManager)
+                    item.oldName,
+                    item.file,
+                    activeNote,
+                    this.app.fileManager.generateMarkdownLink.bind(this.app.fileManager),
+                    item.oldPath,
                 );
             }
 
             editor.setValue(content);
-            editor.setSelections(selections);
+
+            try {
+                if (selections && selections.length > 0) {
+                    editor.setSelections(selections);
+                }
+            } catch (e) {
+                const first = selections?.[0]?.anchor ?? { line: 0, ch: 0 };
+                editor.setCursor(first);
+            }
+
             editor.scrollTo(scrollInfo.left, scrollInfo.top);
             
             new Notice(`PicButler: Organized ${processedFiles.length} files.`);
@@ -122,7 +137,7 @@ export class FileOrganizer {
         return finalPath;
     }
 
-    private replaceLinkInEditor(editor: Editor, oldName: string, newFile: TFile, activeNote: TFile | null) {
+    private replaceLinkInEditor(editor: Editor, oldName: string, oldPath: string, newFile: TFile, activeNote: TFile | null) {
         if (!activeNote) return;
         const content = editor.getValue();
         const newContent = getUpdatedContent(
@@ -130,7 +145,8 @@ export class FileOrganizer {
             oldName, 
             newFile, 
             activeNote, 
-            this.app.fileManager.generateMarkdownLink.bind(this.app.fileManager)
+            this.app.fileManager.generateMarkdownLink.bind(this.app.fileManager),
+            oldPath,
         );
 
         if (content !== newContent) {
@@ -138,20 +154,29 @@ export class FileOrganizer {
             const scrollInfo = editor.getScrollInfo();
             
             editor.setValue(newContent);
+
+            try {
+                if (selections && selections.length > 0) {
+                    editor.setSelections(selections);
+                }
+            } catch (e) {
+                const first = selections?.[0]?.anchor ?? { line: 0, ch: 0 };
+                editor.setCursor(first);
+            }
             
-            editor.setSelections(selections);
             editor.scrollTo(scrollInfo.left, scrollInfo.top);
         }
     }
 
-    public async updateLinksInNote(note: TFile, oldName: string, newFile: TFile): Promise<void> {
+    public async updateLinksInNote(note: TFile, oldName: string, oldPath: string, newFile: TFile): Promise<void> {
         const content = await this.app.vault.read(note);
         const newContent = getUpdatedContent(
             content, 
             oldName, 
             newFile, 
             note, 
-            this.app.fileManager.generateMarkdownLink.bind(this.app.fileManager)
+            this.app.fileManager.generateMarkdownLink.bind(this.app.fileManager),
+            oldPath,
         );
         if (content !== newContent) {
             await this.app.vault.modify(note, newContent);
@@ -159,7 +184,7 @@ export class FileOrganizer {
     }
 
     isAllowed(file: TFile): boolean {
-        return isFileAllowed(file, this.plugin.settings.allowedExtensions);
+        return this.plugin.allowedExtensionsSet.has(file.extension.toLowerCase());
     }
 
     async ensureFolderExists(path: string): Promise<void> {
@@ -209,14 +234,27 @@ export class FileOrganizer {
         const resolvedLinks = this.app.metadataCache.resolvedLinks;
         for (const notePath in resolvedLinks) {
             for (const linkPath in resolvedLinks[notePath]) {
-                usedFiles.add(linkPath);
+                const dest = this.app.metadataCache.getFirstLinkpathDest(linkPath, notePath);
+                if (dest) usedFiles.add(dest.path);
             }
         }
 
-        // 2. Scan markdown files for HTML <img> tags and other links not indexed by Obsidian
+        // 2. Scan markdown files for links (cache first, then HTML scan as fallback)
         const markdownFiles = this.app.vault.getMarkdownFiles();
 
         for (const fileToScan of markdownFiles) {
+            const cache = this.app.metadataCache.getFileCache?.(fileToScan) as any;
+            if (cache) {
+                const addFrom = (arr?: { link: string }[]) => {
+                    for (const entry of arr || []) {
+                        const dest = this.app.metadataCache.getFirstLinkpathDest(entry.link, fileToScan.path);
+                        if (dest) usedFiles.add(dest.path);
+                    }
+                };
+                addFrom(cache.embeds);
+                addFrom(cache.links);
+            }
+
             const content = await this.app.vault.cachedRead(fileToScan);
             const links = getAllLinksInText(content);
             for (const linkPath of links) {
@@ -304,6 +342,7 @@ export class FileOrganizer {
             const activeNote = notes && notes.size > 0 ? Array.from(notes)[0] : null;
             
             const oldName = file.name;
+            const oldPath = file.path;
             const newName = generateNewName(file, this.plugin.settings.namingRule, activeNote);
             const targetPath = normalizePath(`${imageBedPath}/${newName}.${file.extension}`);
 
@@ -319,7 +358,7 @@ export class FileOrganizer {
 
                 if (notes) {
                     for (const note of notes) {
-                        await this.updateLinksInNote(note, oldName, file);
+                        await this.updateLinksInNote(note, oldName, oldPath, file);
                     }
                 }
             } catch (error) {
