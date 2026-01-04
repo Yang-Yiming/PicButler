@@ -4,7 +4,7 @@
     display: flex;
     flex-direction: column;
     height: 100%;
-    padding: 10px;
+    padding: 20px;
     overflow-y: auto;
 }
 
@@ -12,29 +12,66 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
-    margin-bottom: 20px;
-    padding: 10px 20px;
+    margin: 0 0 20px 0;
+    padding: 6px 12px;
     background-color: var(--background-secondary);
     border-radius: 12px;
     border: 1px solid var(--background-modifier-border);
 }
 
-.picbutler-header h4 {
-    margin: 0;
-    font-size: 1.2em;
-    font-weight: 600;
+.picbutler-search-input {
+    flex-grow: 1;
+    margin-right: 12px;
+    background-color: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
+    font-size: 0.9em;
+    padding: 4px 0 !important;
 }
 
-.picbutler-actions button {
+.picbutler-search-input:focus {
+    outline: none !important;
+}
+
+.picbutler-actions {
+    display: flex;
+    align-items: center;
+}
+
+.picbutler-cleanup-button {
+    display: flex;
+    align-items: center;
+    gap: 6px;
     font-size: 0.8em;
-    padding: 4px 8px;
+    padding: 4px 10px;
+    border-radius: 5px;
+    cursor: pointer;
+    background-color: var(--background-primary);
+    border: 1px solid var(--background-modifier-border);
+    color: var(--text-muted);
+    transition: all 0.2s ease;
+    box-shadow: none;
+}
+
+.picbutler-cleanup-button:hover {
+    background-color: var(--background-modifier-error);
+    color: var(--text-on-accent);
+    border-color: transparent;
+}
+
+.picbutler-cleanup-button svg {
+    opacity: 0.7;
+}
+
+.picbutler-cleanup-button:hover svg {
+    opacity: 1;
 }
 
 .picbutler-image-grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
     gap: 20px;
-    padding: 10px;
+    padding: 0;
 }
 
 .picbutler-image-item {

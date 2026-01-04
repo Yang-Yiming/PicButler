@@ -3,6 +3,7 @@ import PicButlerPlugin, { VIEW_TYPE_IMAGE_BED } from "../main";
 
 export class ImageBedView extends ItemView {
     plugin: PicButlerPlugin;
+    private searchQuery: string = "";
 
     constructor(leaf: WorkspaceLeaf, plugin: PicButlerPlugin) {
         super(leaf);
@@ -33,31 +34,53 @@ export class ImageBedView extends ItemView {
     private handleFileChange(file: any) {
         const imageBedPath = normalizePath(this.plugin.settings.imageBedPath);
         if (file.path && file.path.startsWith(imageBedPath)) {
-            this.render();
+            const grid = this.containerEl.querySelector(".picbutler-image-grid") as HTMLElement;
+            if (grid) {
+                this.updateGrid(grid);
+            } else {
+                this.render();
+            }
         }
     }
 
     async render() {
-        const container = this.containerEl.children[1];
+        const container = this.containerEl.children[1] as HTMLElement;
         if (!container) return;
         
         container.empty();
         container.addClass("picbutler-image-bed-container");
 
         const header = container.createEl("div", { cls: "picbutler-header" });
-        header.createEl("h4", { text: "Image Bed" });
+        
+        const grid = container.createEl("div", { cls: "picbutler-image-grid" });
+
+        const searchInput = header.createEl("input", {
+            type: "text",
+            placeholder: "Search images by name or path...",
+            cls: "picbutler-search-input"
+        });
+        searchInput.value = this.searchQuery;
+        searchInput.addEventListener("input", () => {
+            this.searchQuery = searchInput.value;
+            this.updateGrid(grid);
+        });
         
         const actions = header.createEl("div", { cls: "picbutler-actions" });
         const cleanupBtn = actions.createEl("button", { 
-            text: "Clear Unused",
-            cls: "mod-warning"
+            cls: "picbutler-cleanup-button",
         });
+        cleanupBtn.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-trash-2"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg><span>Clear Unused</span>`;
+        
         cleanupBtn.addEventListener("click", async () => {
             await this.plugin.organizer.clearUnusedFiles();
-            this.render();
+            this.updateGrid(grid);
         });
 
-        const grid = container.createEl("div", { cls: "picbutler-image-grid" });
+        this.updateGrid(grid);
+    }
+
+    private updateGrid(grid: HTMLElement) {
+        grid.empty();
 
         const imageBedPath = normalizePath(this.plugin.settings.imageBedPath);
         const folder = this.app.vault.getAbstractFileByPath(imageBedPath);
@@ -67,11 +90,22 @@ export class ImageBedView extends ItemView {
             return;
         }
 
-        const files: TFile[] = [];
+        let files: TFile[] = [];
         this.collectFiles(folder, files);
 
+        if (this.searchQuery) {
+            const query = this.searchQuery.toLowerCase();
+            files = files.filter(f => 
+                f.name.toLowerCase().includes(query) || 
+                f.path.toLowerCase().includes(query)
+            );
+        }
+
         if (files.length === 0) {
-            grid.createEl("div", { text: "No images found.", cls: "picbutler-empty-state" });
+            grid.createEl("div", { 
+                text: this.searchQuery ? "No matching images found." : "No images found.", 
+                cls: "picbutler-empty-state" 
+            });
             return;
         }
 
