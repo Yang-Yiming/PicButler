@@ -151,7 +151,7 @@ export class FileOrganizer {
     }
 
     async clearUnusedFiles(): Promise<void> {
-        const imageBedPath = this.plugin.settings.imageBedPath;
+        const imageBedPath = normalizePath(this.plugin.settings.imageBedPath);
         const folder = this.app.vault.getAbstractFileByPath(imageBedPath);
         
         if (!folder || !(folder instanceof TFolder)) {
@@ -206,9 +206,8 @@ export class FileOrganizer {
         let deletedCount = 0;
         for (const file of allFiles) {
             // Safety check: ensure it's actually inside the image bed
-            if (!file.path.startsWith(imageBedPath + "/")) {
-                // If it's exactly the image bed folder, skip (though allFiles should only contain TFiles)
-                if (file.path !== imageBedPath) continue;
+            if (!file.path.startsWith(imageBedPath + "/") && file.path !== imageBedPath) {
+                continue;
             }
             
             if (now - file.stat.mtime < this.SAFETY_BUFFER) continue;
@@ -315,7 +314,10 @@ export class FileOrganizer {
     }
 
     private async removeEmptyFolders(folderPath: string): Promise<void> {
-        const folder = this.app.vault.getAbstractFileByPath(folderPath);
+        const normalizedPath = normalizePath(folderPath);
+        const rootPath = normalizePath(this.plugin.settings.imageBedPath);
+
+        const folder = this.app.vault.getAbstractFileByPath(normalizedPath);
         if (!folder || !(folder instanceof TFolder)) return;
 
         // Recursively check subfolders first
@@ -326,7 +328,7 @@ export class FileOrganizer {
         }
 
         // After checking subfolders, if this folder is now empty and it's not the root image bed, delete it
-        if (folder.children.length === 0 && folderPath !== this.plugin.settings.imageBedPath) {
+        if (folder.children.length === 0 && normalizedPath !== rootPath) {
             await this.app.vault.trash(folder, true);
         }
     }

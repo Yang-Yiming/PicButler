@@ -1,4 +1,4 @@
-import { ItemView, WorkspaceLeaf, TFile, TFolder, Notice, Menu } from "obsidian";
+import { ItemView, WorkspaceLeaf, TFile, TFolder, Notice, Menu, normalizePath } from "obsidian";
 import PicButlerPlugin from "../main";
 
 export const VIEW_TYPE_IMAGE_BED = "picbutler-image-bed-view";
@@ -33,7 +33,7 @@ export class ImageBedView extends ItemView {
     }
 
     private handleFileChange(file: any) {
-        const imageBedPath = this.plugin.settings.imageBedPath;
+        const imageBedPath = normalizePath(this.plugin.settings.imageBedPath);
         if (file.path && file.path.startsWith(imageBedPath)) {
             this.render();
         }
@@ -61,7 +61,7 @@ export class ImageBedView extends ItemView {
 
         const grid = container.createEl("div", { cls: "picbutler-image-grid" });
 
-        const imageBedPath = this.plugin.settings.imageBedPath;
+        const imageBedPath = normalizePath(this.plugin.settings.imageBedPath);
         const folder = this.app.vault.getAbstractFileByPath(imageBedPath);
 
         if (!folder || !(folder instanceof TFolder)) {
