@@ -1,6 +1,8 @@
 import { App, TFile, normalizePath, Notice, Editor, TFolder } from "obsidian";
 import PicButlerPlugin from "../main";
 import { getAllLinksInText, generateNewName, getUpdatedContent } from "./image-processor";
+import { applySurgicalUpdate } from "./editor-utils";
+import { ensureFolderExists, getUniquePath, isExtensionAllowed } from "./file-utils";
 
 export class FileOrganizer {
     app: App;
@@ -33,10 +35,10 @@ export class FileOrganizer {
 
         if (targetPath === file.path) return null;
 
-        const finalPath = this.getUniquePath(targetPath, file.extension);
+        const finalPath = getUniquePath(this.app.vault, targetPath, file.extension);
         if (finalPath === file.path) return null;
 
-        await this.ensureFolderExists(finalPath.substring(0, finalPath.lastIndexOf("/")));
+        await ensureFolderExists(this.app.vault, finalPath.substring(0, finalPath.lastIndexOf("/")));
 
         try {
             await this.app.fileManager.renameFile(file, finalPath);
@@ -70,8 +72,6 @@ export class FileOrganizer {
 
         if (processedFiles.length > 0) {
             let content = editor.getValue();
-            const selections = editor.listSelections();
-            const scrollInfo = editor.getScrollInfo();
 
             for (const item of processedFiles) {
                 content = getUpdatedContent(
@@ -84,18 +84,7 @@ export class FileOrganizer {
                 );
             }
 
-            editor.setValue(content);
-
-            try {
-                if (selections && selections.length > 0) {
-                    editor.setSelections(selections);
-                }
-            } catch (e) {
-                const first = selections?.[0]?.anchor ?? { line: 0, ch: 0 };
-                editor.setCursor(first);
-            }
-
-            editor.scrollTo(scrollInfo.left, scrollInfo.top);
+            applySurgicalUpdate(editor, content);
             
             new Notice(`PicButler: Organized ${processedFiles.length} files.`);
         }
@@ -125,18 +114,6 @@ export class FileOrganizer {
         return attachments;
     }
 
-    private getUniquePath(targetPath: string, extension: string): string {
-        let finalPath = targetPath;
-        let counter = 1;
-        const pathWithoutExt = targetPath.substring(0, targetPath.lastIndexOf("."));
-        
-        while (this.app.vault.getAbstractFileByPath(finalPath)) {
-            finalPath = normalizePath(`${pathWithoutExt}_${counter}.${extension}`);
-            counter++;
-        }
-        return finalPath;
-    }
-
     private replaceLinkInEditor(editor: Editor, oldName: string, oldPath: string, newFile: TFile, activeNote: TFile | null) {
         if (!activeNote) return;
         const content = editor.getValue();
@@ -150,21 +127,7 @@ export class FileOrganizer {
         );
 
         if (content !== newContent) {
-            const selections = editor.listSelections();
-            const scrollInfo = editor.getScrollInfo();
-            
-            editor.setValue(newContent);
-
-            try {
-                if (selections && selections.length > 0) {
-                    editor.setSelections(selections);
-                }
-            } catch (e) {
-                const first = selections?.[0]?.anchor ?? { line: 0, ch: 0 };
-                editor.setCursor(first);
-            }
-            
-            editor.scrollTo(scrollInfo.left, scrollInfo.top);
+            applySurgicalUpdate(editor, newContent);
         }
     }
 
@@ -184,30 +147,7 @@ export class FileOrganizer {
     }
 
     isAllowed(file: TFile): boolean {
-        return this.plugin.allowedExtensionsSet.has(file.extension.toLowerCase());
-    }
-
-    async ensureFolderExists(path: string): Promise<void> {
-        const normalizedPath = normalizePath(path);
-        const folder = this.app.vault.getAbstractFileByPath(normalizedPath);
-        
-        if (folder && folder instanceof TFolder) {
-            return;
-        }
-
-        // Recursive folder creation
-        const parts = normalizedPath.split("/");
-        let currentPath = "";
-        
-        for (const part of parts) {
-            currentPath = currentPath === "" ? part : `${currentPath}/${part}`;
-            const abstractFile = this.app.vault.getAbstractFileByPath(currentPath);
-            if (!abstractFile) {
-                await this.app.vault.createFolder(currentPath);
-            } else if (!(abstractFile instanceof TFolder)) {
-                throw new Error(`PicButler: Cannot create folder at ${currentPath} because a file already exists there.`);
-            }
-        }
+        return isExtensionAllowed(file.extension, this.plugin.allowedExtensionsSet);
     }
 
     async clearUnusedFiles(): Promise<void> {
@@ -348,11 +288,11 @@ export class FileOrganizer {
 
             if (targetPath === file.path) continue;
 
-            const finalPath = this.getUniquePath(targetPath, file.extension);
+            const finalPath = getUniquePath(this.app.vault, targetPath, file.extension);
             if (finalPath === file.path) continue;
 
             try {
-                await this.ensureFolderExists(finalPath.substring(0, finalPath.lastIndexOf("/")));
+                await ensureFolderExists(this.app.vault, finalPath.substring(0, finalPath.lastIndexOf("/")));
                 await this.app.fileManager.renameFile(file, finalPath);
                 movedCount++;
 

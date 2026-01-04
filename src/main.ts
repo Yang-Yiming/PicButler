@@ -120,21 +120,21 @@ export default class PicButlerPlugin extends Plugin {
 					// Wait a bit to ensure the file is fully written and links are being created
 					// Also helps to avoid race conditions if multiple events fire
 					setTimeout(async () => {
-						const activeView = this.app.workspace.getActiveViewOfType(MarkdownView);
-						if (!activeView) return;
+						// Safety check: ensure the plugin is still loaded
+						if (!(this as any)._loaded) return;
 
-						const activeFile = activeView.file;
-						if (!activeFile) return;
+						const activeView = this.app.workspace.getActiveViewOfType(MarkdownView);
+						if (!activeView || !activeView.file) return;
 
 						const editor = activeView.editor;
 						const content = editor.getValue();
 
 						// Check if the file is referenced in the editor
-						const links = this.organizer.getAttachmentsInNote(activeFile, content);
+						const links = this.organizer.getAttachmentsInNote(activeView.file, content);
 						const isLinked = Array.from(links).some(f => f.path === file.path);
 
 						if (isLinked) {
-							await this.organizer.organizeFile(file, activeFile, editor);
+							await this.organizer.organizeFile(file, activeView.file, editor);
 						}
 					}, 600);
 				}
