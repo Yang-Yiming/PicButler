@@ -1,11 +1,11 @@
-import { App, TFile, moment, normalizePath, Notice, Editor, TFolder } from "obsidian";
+import { App, TFile, normalizePath, Notice, Editor, TFolder } from "obsidian";
 import PicButlerPlugin from "../main";
+import { getAllLinksInText, generateNewName, getUpdatedContent, isFileAllowed } from "./image-processor";
 
 export class FileOrganizer {
     app: App;
     plugin: PicButlerPlugin;
 
-    private readonly LINK_REGEX = /(?:src|href)\s*=\s*(?:["']([^"'>]*?)["']|([^"'\s>]+))|!?\[\[([^\]\|#^]+)(?:[\|#^][^\]]*)?\]\]|!?\[[^\]]*\]\(([^)]+)\)/gi;
     private readonly SAFETY_BUFFER = 60 * 1000; // 1 minute safety buffer
 
     constructor(app: App, plugin: PicButlerPlugin) {
@@ -27,7 +27,7 @@ export class FileOrganizer {
         }
 
         const oldName = file.name;
-        const newName = this.generateNewName(file, activeNote);
+        const newName = generateNewName(file, this.plugin.settings.namingRule, activeNote);
         const targetPath = normalizePath(`${imageBedPath}/${newName}.${file.extension}`);
 
         if (targetPath === file.path) return null;
@@ -69,7 +69,13 @@ export class FileOrganizer {
             const scrollInfo = editor.getScrollInfo();
 
             for (const item of processedFiles) {
-                content = this.getUpdatedContent(content, item.oldName, item.file, activeNote);
+                content = getUpdatedContent(
+                    content, 
+                    item.oldName, 
+                    item.file, 
+                    activeNote, 
+                    this.app.fileManager.generateMarkdownLink.bind(this.app.fileManager)
+                );
             }
 
             editor.setValue(content);
@@ -93,7 +99,7 @@ export class FileOrganizer {
         }
 
         // 2. From HTML/Markdown links
-        const links = this.getAllLinksInText(content);
+        const links = getAllLinksInText(content);
         for (const linkPath of links) {
             const file = this.app.metadataCache.getFirstLinkpathDest(linkPath, note.path);
             if (file instanceof TFile && this.isAllowed(file)) {
@@ -117,8 +123,15 @@ export class FileOrganizer {
     }
 
     private replaceLinkInEditor(editor: Editor, oldName: string, newFile: TFile, activeNote: TFile | null) {
+        if (!activeNote) return;
         const content = editor.getValue();
-        const newContent = this.getUpdatedContent(content, oldName, newFile, activeNote);
+        const newContent = getUpdatedContent(
+            content, 
+            oldName, 
+            newFile, 
+            activeNote, 
+            this.app.fileManager.generateMarkdownLink.bind(this.app.fileManager)
+        );
 
         if (content !== newContent) {
             const selections = editor.listSelections();
@@ -131,104 +144,22 @@ export class FileOrganizer {
         }
     }
 
-    /**
-     * Returns all potential resource links (Markdown, Wiki, HTML) found in the text.
-     */
-    public getAllLinksInText(content: string): string[] {
-        const links: string[] = [];
-        let match;
-        while ((match = this.LINK_REGEX.exec(content)) !== null) {
-            const linkPath = match[1] || match[2] || match[3] || match[4];
-            if (linkPath) {
-                const cleanPath = linkPath.split(/[?#]/)[0];
-                if (cleanPath) {
-                    links.push(decodeURIComponent(cleanPath));
-                }
-            }
-        }
-        return links;
-    }
-
     public async updateLinksInNote(note: TFile, oldName: string, newFile: TFile): Promise<void> {
         const content = await this.app.vault.read(note);
-        const newContent = this.getUpdatedContent(content, oldName, newFile, note);
+        const newContent = getUpdatedContent(
+            content, 
+            oldName, 
+            newFile, 
+            note, 
+            this.app.fileManager.generateMarkdownLink.bind(this.app.fileManager)
+        );
         if (content !== newContent) {
             await this.app.vault.modify(note, newContent);
         }
     }
 
-    public getUpdatedContent(content: string, oldName: string, newFile: TFile, activeNote: TFile | null): string {
-        if (!activeNote) return content;
-        
-        const encodedOldName = encodeURIComponent(oldName).replace(/\(/g, "%28").replace(/\)/g, "%29");
-        const encodedOldNameStandard = encodeURIComponent(oldName);
-        const oldNameNoExt = oldName.substring(0, oldName.lastIndexOf('.'));
-        const newPath = newFile.path;
-        const encodedNewPath = newPath.split('/').map(p => encodeURIComponent(p).replace(/\(/g, "%28").replace(/\)/g, "%29")).join('/');
-        const newLink = this.app.fileManager.generateMarkdownLink(newFile, activeNote.path);
-        const newMdPath = newLink.match(/\((.*?)\)/)?.[1] || encodedNewPath;
-
-        let newContent = content;
-
-        // Define replacement rules: [regex, replacement]
-        const replacements: [RegExp, string | ((match: string, ...args: any[]) => string)][ ] = [
-            // 1. HTML tags (img src, a href, etc.)
-            [new RegExp(`((?:src|href)\\s*=\\s*)(["']?)(?:[^"'>]*?/)?${this.escapeRegExp(oldName)}\\2(?=[\\s>])`, 'gi'), `$1$2${newPath}$2`],
-            [new RegExp(`((?:src|href)\\s*=\\s*)(["']?)(?:[^"'>]*?/)?${this.escapeRegExp(encodedOldName)}\\2(?=[\\s>])`, 'gi'), `$1$2${encodedNewPath}$2`],
-            [new RegExp(`((?:src|href)\\s*=\\s*)(["']?)(?:[^"'>]*?/)?${this.escapeRegExp(encodedOldNameStandard)}\\2(?=[\\s>])`, 'gi'), `$1$2${encodedNewPath}$2`],
-            
-            // 2. WikiLinks
-            [new RegExp(`(!?\\[\\[)(?:[^\\|\\]]*\\/)?${this.escapeRegExp(oldName)}(\\|.*?)?(\\]\\])`, 'g'), (match, p1, p2, p3) => {
-                const alias = p2 ? p2.substring(1) : undefined;
-                const link = this.app.fileManager.generateMarkdownLink(newFile, activeNote.path, undefined, alias);
-                return (p1.startsWith('!') && !link.startsWith('!') ? '!' : '') + link;
-            }],
-            [new RegExp(`(!?\\[\\[)(?:[^\\|\\]]*\\/)?${this.escapeRegExp(oldNameNoExt)}(\\|.*?)?(\\]\\])`, 'g'), (match, p1, p2, p3) => {
-                const alias = p2 ? p2.substring(1) : undefined;
-                const link = this.app.fileManager.generateMarkdownLink(newFile, activeNote.path, undefined, alias);
-                return (p1.startsWith('!') && !link.startsWith('!') ? '!' : '') + link;
-            }],
-
-            // 3. Markdown links
-            [new RegExp(`(\\]\\()(?:[^\\)]*\\/)?${this.escapeRegExp(oldName)}(\\))`, 'g'), `$1${newMdPath}$2`],
-            [new RegExp(`(\\]\\()(?:[^\\)]*\\/)?${this.escapeRegExp(encodedOldName)}(\\))`, 'g'), `$1${newMdPath}$2`]
-        ];
-
-        for (const [regex, replacement] of replacements) {
-            newContent = newContent.replace(regex, replacement as any);
-        }
-
-        return newContent;
-    }
-
-    private escapeRegExp(str: string) {
-        return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    }
-
     isAllowed(file: TFile): boolean {
-        return this.plugin.settings.allowedExtensions.includes(file.extension.toLowerCase());
-    }
-
-    generateNewName(file: TFile, activeNote?: TFile | null): string {
-        let name = this.plugin.settings.namingRule;
-        const now = moment();
-
-        const placeholders: Record<string, string> = {
-            "{{date}}": now.format("YYYY-MM-DD"),
-            "{{time}}": now.format("HHmmss"),
-            "{{originalname}}": file.basename,
-            "{{notename}}": activeNote ? activeNote.basename : "unlinked",
-            "{{rand}}": Math.random().toString(36).substring(2, 7),
-        };
-
-        for (const [placeholder, value] of Object.entries(placeholders)) {
-            name = name.split(placeholder).join(value);
-        }
-
-        // Normalize slashes and remove other illegal characters
-        name = name.replace(/\\/g, "/");
-        // Clean up name to be a valid path (allow / but not other illegal chars)
-        return name.replace(/[:*?"<>|]/g, "_");
+        return isFileAllowed(file, this.plugin.settings.allowedExtensions);
     }
 
     async ensureFolderExists(path: string): Promise<void> {
@@ -282,15 +213,12 @@ export class FileOrganizer {
             }
         }
 
-        // 2. Scan markdown and canvas files for HTML <img> tags
-        const filesToScan = [
-            ...this.app.vault.getMarkdownFiles(),
-            ...this.app.vault.getFiles().filter(f => f.extension === 'canvas')
-        ];
+        // 2. Scan markdown files for HTML <img> tags and other links not indexed by Obsidian
+        const markdownFiles = this.app.vault.getMarkdownFiles();
 
-        for (const fileToScan of filesToScan) {
+        for (const fileToScan of markdownFiles) {
             const content = await this.app.vault.cachedRead(fileToScan);
-            const links = this.getAllLinksInText(content);
+            const links = getAllLinksInText(content);
             for (const linkPath of links) {
                 const file = this.app.metadataCache.getFirstLinkpathDest(linkPath, fileToScan.path);
                 if (file) usedFiles.add(file.path);
@@ -299,7 +227,12 @@ export class FileOrganizer {
 
         let deletedCount = 0;
         for (const file of allFiles) {
-            if (!file.path.startsWith(imageBedPath)) continue;
+            // Safety check: ensure it's actually inside the image bed
+            if (!file.path.startsWith(imageBedPath + "/")) {
+                // If it's exactly the image bed folder, skip (though allFiles should only contain TFiles)
+                if (file.path !== imageBedPath) continue;
+            }
+            
             if (now - file.stat.mtime < this.SAFETY_BUFFER) continue;
 
             if (!usedFiles.has(file.path)) {
@@ -355,7 +288,7 @@ export class FileOrganizer {
         // 2. HTML links
         for (const noteFile of this.app.vault.getMarkdownFiles()) {
             const content = await this.app.vault.cachedRead(noteFile);
-            const links = this.getAllLinksInText(content);
+            const links = getAllLinksInText(content);
             for (const linkPath of links) {
                 const file = this.app.metadataCache.getFirstLinkpathDest(linkPath, noteFile.path);
                 if (file && file.path.startsWith(imageBedPath)) {
@@ -371,7 +304,7 @@ export class FileOrganizer {
             const activeNote = notes && notes.size > 0 ? Array.from(notes)[0] : null;
             
             const oldName = file.name;
-            const newName = this.generateNewName(file, activeNote);
+            const newName = generateNewName(file, this.plugin.settings.namingRule, activeNote);
             const targetPath = normalizePath(`${imageBedPath}/${newName}.${file.extension}`);
 
             if (targetPath === file.path) continue;

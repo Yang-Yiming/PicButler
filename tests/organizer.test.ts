@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { FileOrganizer } from '../src/utils/organizer';
+import { generateNewName, getUpdatedContent, getAllLinksInText } from '../src/utils/image-processor';
 import { mockApp, mockPlugin, TFile, TFolder, Editor } from './mocks';
 
 describe('FileOrganizer', () => {
@@ -10,36 +11,66 @@ describe('FileOrganizer', () => {
         organizer = new FileOrganizer(mockApp as any, mockPlugin as any);
     });
 
+    describe('getAllLinksInText', () => {
+        it('should extract Markdown links', () => {
+            const content = '![[image1.png]] [link](image2.png)';
+            const links = getAllLinksInText(content);
+            expect(links).toContain('image1.png');
+            expect(links).toContain('image2.png');
+        });
+
+        it('should extract HTML img src', () => {
+            const content = '<img src="image3.png"> <img src=\'image4.png\'>';
+            const links = getAllLinksInText(content);
+            expect(links).toContain('image3.png');
+            expect(links).toContain('image4.png');
+        });
+
+        it('should handle encoded characters', () => {
+            const content = '![[image%20space.png]]';
+            const links = getAllLinksInText(content);
+            expect(links).toContain('image space.png');
+        });
+
+        it('should ignore links inside code blocks', () => {
+            const content = 'Used: ![[used.png]]\n```\nUnused: ![[unused.png]]\n```\nInline `![[inline.png]]`';
+            const links = getAllLinksInText(content);
+            expect(links).toContain('used.png');
+            expect(links).not.toContain('unused.png');
+            expect(links).not.toContain('inline.png');
+        });
+    });
+
     describe('generateNewName', () => {
         it('should replace placeholders correctly', () => {
             const file = new TFile('test.png');
-            mockPlugin.settings.namingRule = '{{date}}_{{originalname}}';
+            const namingRule = '{{date}}_{{originalname}}';
             
-            const newName = organizer.generateNewName(file);
+            const newName = generateNewName(file, namingRule);
             expect(newName).toBe('2024-01-01_test');
         });
 
         it('should handle subdirectories in naming rule', () => {
             const file = new TFile('test.png');
-            mockPlugin.settings.namingRule = '{{notename}}/{{originalname}}';
+            const namingRule = '{{notename}}/{{originalname}}';
             
-            const newName = organizer.generateNewName(file, new TFile('Note.md'));
+            const newName = generateNewName(file, namingRule, new TFile('Note.md'));
             expect(newName).toBe('Note/test');
         });
 
         it('should sanitize illegal characters but keep slashes', () => {
             const file = new TFile('test.png');
-            mockPlugin.settings.namingRule = 'folder/sub:folder/{{originalname}}*';
+            const namingRule = 'folder/sub:folder/{{originalname}}*';
             
-            const newName = organizer.generateNewName(file);
+            const newName = generateNewName(file, namingRule);
             expect(newName).toBe('folder/sub_folder/test_');
         });
 
         it('should normalize backslashes to forward slashes', () => {
             const file = new TFile('test.png');
-            mockPlugin.settings.namingRule = 'folder\\subfolder\\{{originalname}}';
+            const namingRule = 'folder\\subfolder\\{{originalname}}';
             
-            const newName = organizer.generateNewName(file);
+            const newName = generateNewName(file, namingRule);
             expect(newName).toBe('folder/subfolder/test');
         });
     });
@@ -47,9 +78,9 @@ describe('FileOrganizer', () => {
     describe('Safety & Path Traversal', () => {
         it('should not allow path traversal via naming rule', () => {
             const file = new TFile('test.png');
-            mockPlugin.settings.namingRule = '../../secret/{{originalname}}';
+            const namingRule = '../../secret/{{originalname}}';
             
-            const newName = organizer.generateNewName(file);
+            const newName = generateNewName(file, namingRule);
             expect(newName).toBe('../../secret/test');
         });
 
@@ -152,60 +183,61 @@ describe('FileOrganizer', () => {
         const activeNote = new TFile('Note.md');
         const oldFile = new TFile('old/image.png');
         const newFile = new TFile('PicButler/2024/image.png');
+        const genLink = mockApp.fileManager.generateMarkdownLink.bind(mockApp.fileManager);
 
         it('should update HTML img tags with double quotes', () => {
             const content = '<img src="image.png" width=50%>';
-            const updated = organizer.getUpdatedContent(content, 'image.png', newFile, activeNote);
+            const updated = getUpdatedContent(content, 'image.png', newFile, activeNote, genLink);
             expect(updated).toBe('<img src="PicButler/2024/image.png" width=50%>');
         });
 
         it('should handle the user reported case with width attribute', () => {
             const content = '<img src="attachments/test.png" width=50%>';
-            const updated = organizer.getUpdatedContent(content, 'test.png', newFile, activeNote);
+            const updated = getUpdatedContent(content, 'test.png', newFile, activeNote, genLink);
             expect(updated).toBe('<img src="PicButler/2024/image.png" width=50%>');
         });
 
         it('should update HTML img tags with single quotes', () => {
             const content = "<img src='image.png' width=50%>";
-            const updated = organizer.getUpdatedContent(content, 'image.png', newFile, activeNote);
+            const updated = getUpdatedContent(content, 'image.png', newFile, activeNote, genLink);
             expect(updated).toBe("<img src='PicButler/2024/image.png' width=50%>");
         });
 
         it('should update HTML img tags without quotes', () => {
             const content = '<img src=image.png width=50%>';
-            const updated = organizer.getUpdatedContent(content, 'image.png', newFile, activeNote);
+            const updated = getUpdatedContent(content, 'image.png', newFile, activeNote, genLink);
             expect(updated).toBe('<img src=PicButler/2024/image.png width=50%>');
         });
 
         it('should update HTML img tags with path prefix', () => {
             const content = '<img src="attachments/image.png" width=50%>';
-            const updated = organizer.getUpdatedContent(content, 'image.png', newFile, activeNote);
+            const updated = getUpdatedContent(content, 'image.png', newFile, activeNote, genLink);
             expect(updated).toBe('<img src="PicButler/2024/image.png" width=50%>');
         });
 
         it('should update HTML a tags href', () => {
             const content = '<a href="image.png">Link</a>';
-            const updated = organizer.getUpdatedContent(content, 'image.png', newFile, activeNote);
+            const updated = getUpdatedContent(content, 'image.png', newFile, activeNote, genLink);
             expect(updated).toBe('<a href="PicButler/2024/image.png">Link</a>');
         });
 
         it('should update encoded filenames in HTML', () => {
             const content = '<img src="image%20(1).png">';
             const fileWithSpace = new TFile('PicButler/image (1).png');
-            const updated = organizer.getUpdatedContent(content, 'image (1).png', fileWithSpace, activeNote);
+            const updated = getUpdatedContent(content, 'image (1).png', fileWithSpace, activeNote, genLink);
             expect(updated).toContain('image%20%281%29.png');
         });
 
         it('should update WikiLinks', () => {
             const content = '![[image.png]]';
             mockApp.fileManager.generateMarkdownLink.mockReturnValue('![[PicButler/2024/image.png]]');
-            const updated = organizer.getUpdatedContent(content, 'image.png', newFile, activeNote);
+            const updated = getUpdatedContent(content, 'image.png', newFile, activeNote, genLink);
             expect(updated).toBe('![[PicButler/2024/image.png]]');
         });
 
         it('should update Markdown links', () => {
             const content = '![](image.png)';
-            const updated = organizer.getUpdatedContent(content, 'image.png', newFile, activeNote);
+            const updated = getUpdatedContent(content, 'image.png', newFile, activeNote, genLink);
             expect(updated).toBe('![](PicButler/2024/image.png)');
         });
     });
