@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { FileOrganizer } from '../src/utils/organizer';
 import { generateNewName, getUpdatedContent, getAllLinksInText } from '../src/utils/image-processor';
+import { getUniquePath, ensureFolderExists } from '../src/utils/file-utils';
 import { mockApp, mockPlugin, TFile, TFolder, Editor } from './mocks';
 
 describe('FileOrganizer', () => {
@@ -101,7 +102,7 @@ describe('FileOrganizer', () => {
             });
 
             // @ts-ignore
-            const uniquePath = organizer.getUniquePath(targetPath, 'png');
+            const uniquePath = getUniquePath(mockApp.vault as any, targetPath, 'png');
             expect(uniquePath).toBe('PicButler/test_2.png');
         });
     });
@@ -110,7 +111,7 @@ describe('FileOrganizer', () => {
         it('should create folders recursively', async () => {
             mockApp.vault.getAbstractFileByPath.mockReturnValue(null);
             
-            await organizer.ensureFolderExists('A/B/C');
+            await ensureFolderExists(mockApp.vault as any, 'A/B/C');
             
             expect(mockApp.vault.createFolder).toHaveBeenCalledTimes(3);
             expect(mockApp.vault.createFolder).toHaveBeenNthCalledWith(1, 'A');
@@ -124,7 +125,7 @@ describe('FileOrganizer', () => {
                 return null;
             });
             
-            await organizer.ensureFolderExists('A/B');
+            await ensureFolderExists(mockApp.vault as any, 'A/B');
             
             expect(mockApp.vault.createFolder).toHaveBeenCalledTimes(1);
             expect(mockApp.vault.createFolder).toHaveBeenCalledWith('A/B');
@@ -301,8 +302,8 @@ describe('FileOrganizer', () => {
 
             await organizer.organizeFiles([file1, file2], activeNote, editor as any);
 
-            expect(editor.setValue).toHaveBeenCalled();
-            const lastCall = editor.setValue.mock.calls[editor.setValue.mock.calls.length - 1][0];
+            expect(editor.replaceRange).toHaveBeenCalled();
+            const lastCall = editor.replaceRange.mock.calls[editor.replaceRange.mock.calls.length - 1][0];
             expect(lastCall).toContain('PicButler/2024/test1.png');
             expect(lastCall).toContain('PicButler/2024/test2.png');
         });

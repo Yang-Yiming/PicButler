@@ -47,6 +47,7 @@ export class Editor {
     setValue = vi.fn();
     getSelection = vi.fn();
     replaceSelection = vi.fn();
+    replaceRange = vi.fn();
     getCursor = vi.fn();
     setCursor = vi.fn();
     listSelections = vi.fn(() => []);
@@ -76,6 +77,11 @@ export const moment = () => ({
 export const normalizePath = (path: string) => path.replace(/\\/g, '/').replace(/\/+/g, '/').replace(/\/$/, '');
 
 export const Notice = vi.fn();
+
+// Mock requestAnimationFrame for tests
+if (typeof global.requestAnimationFrame === 'undefined') {
+    (global as any).requestAnimationFrame = (callback: FrameRequestCallback) => setTimeout(callback, 0);
+}
 
 export const mockApp = {
     vault: {
