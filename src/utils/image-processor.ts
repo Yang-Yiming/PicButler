@@ -1,6 +1,6 @@
 import { TFile, moment } from "obsidian";
 
-export const LINK_REGEX = /(?:src|href)\s*=\s*(?:["']([^"'>]*?)["']|([^"'\s>]+))|!?\[\[([^\]\|#^]+)(?:[\|#^][^\]]*)?\]\]|!?\[[^\]]*\]\(([^)]+)\)/gi;
+export const LINK_REGEX = /(?:src|href|data-src)\s*=\s*(?:["']([^"'>]*?)["']|([^"'\s>]+))|!?\[\[([^\]\|#^]+)(?:[\|#^][^\]]*)?\]\]|!?\[[^\]]*\]\(([^)]+)\)/gi;
 
 /**
  * Strips markdown code blocks and inline code from text.
@@ -118,12 +118,14 @@ export function getUpdatedContent(
 
     let newContent = content;
 
-    // 1. HTML tags (img src, a href, etc.)
-    newContent = newContent.replace(/((?:src|href)\s*=\s*)(["']?)([^"'>\s]+)(\2?)/gi, (match, p1: string, p2: string, url: string) => {
+    // 1. HTML tags (img src, a href, data-src, etc.)
+    newContent = newContent.replace(/((?:src|href|data-src)\s*=\s*)(?:(["'])(.*?)\2|([^"'>\s]+))/gi, (match, p1: string, p2: string | undefined, p3: string | undefined, p4: string | undefined) => {
+        const url = p3 || p4 || "";
+        const quote = p2 || "";
         if (!shouldReplace(url)) return match;
         const useEncoded = url.includes("%") || url !== decodeURIComponent(url);
         const replacementPath = useEncoded ? encodedNewPath : newPath;
-        return `${p1}${p2}${replacementPath}${p2}`;
+        return `${p1}${quote}${replacementPath}${quote}`;
     });
 
     // 2. WikiLinks

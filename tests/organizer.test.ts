@@ -21,10 +21,12 @@ describe('FileOrganizer', () => {
         });
 
         it('should extract HTML img src', () => {
-            const content = '<img src="image3.png"> <img src=\'image4.png\'>';
+            const content = '<img src="image3.png"> <img src=\'image4.png\'> <img src="image with space.png"> <img\n  src="multi-line.png">';
             const links = getAllLinksInText(content);
             expect(links).toContain('image3.png');
             expect(links).toContain('image4.png');
+            expect(links).toContain('image with space.png');
+            expect(links).toContain('multi-line.png');
         });
 
         it('should handle encoded characters', () => {
@@ -227,6 +229,38 @@ describe('FileOrganizer', () => {
             const fileWithSpace = new TFile('PicButler/image (1).png');
             const updated = getUpdatedContent(content, 'image (1).png', fileWithSpace, activeNote, genLink, 'old/image (1).png');
             expect(updated).toContain('image%20%281%29.png');
+        });
+
+        it('should update HTML img tags with spaces in filename', () => {
+            const content = '<img src="image with space.png" width=50%>';
+            const fileWithSpace = new TFile('PicButler/2024/image with space.png');
+            const updated = getUpdatedContent(content, 'image with space.png', fileWithSpace, activeNote, genLink, 'image with space.png');
+            expect(updated).toBe('<img src="PicButler/2024/image with space.png" width=50%>');
+        });
+
+        it('should update multi-line HTML img tags', () => {
+            const content = '<img\n  src="image.png"\n  width=50%>';
+            const updated = getUpdatedContent(content, 'image.png', newFile, activeNote, genLink, 'image.png');
+            expect(updated).toBe('<img\n  src="PicButler/2024/image.png"\n  width=50%>');
+        });
+
+        it('should update HTML tags with multiple attributes and single quotes', () => {
+            const content = "<img class='preview' src='image with space.png' data-info='test'>";
+            const fileWithSpace = new TFile('PicButler/2024/image with space.png');
+            const updated = getUpdatedContent(content, 'image with space.png', fileWithSpace, activeNote, genLink, 'image with space.png');
+            expect(updated).toBe("<img class='preview' src='PicButler/2024/image with space.png' data-info='test'>");
+        });
+
+        it('should update HTML tags with mixed quotes', () => {
+            const content = '<img src="image.png" alt=\'test\'>';
+            const updated = getUpdatedContent(content, 'image.png', newFile, activeNote, genLink, 'image.png');
+            expect(updated).toBe('<img src="PicButler/2024/image.png" alt=\'test\'>');
+        });
+
+        it('should update HTML tags with data-src', () => {
+            const content = '<img data-src="image.png">';
+            const updated = getUpdatedContent(content, 'image.png', newFile, activeNote, genLink, 'image.png');
+            expect(updated).toBe('<img data-src="PicButler/2024/image.png">');
         });
 
         it('should update WikiLinks', () => {
