@@ -44,21 +44,19 @@ bun run build
 
 - **Organize code into multiple files**: Split functionality across separate modules rather than putting everything in `main.ts`.
 - Source lives in `src/`. Keep `main.ts` small and focused on plugin lifecycle (loading, unloading, registering commands).
+- **Functional Programming**: Prefer pure functions and standalone utilities (e.g., `src/utils/file-utils.ts`, `src/utils/editor-utils.ts`) over heavy OOP state management.
+- **Surgical Editor Updates**: Always use `applySurgicalUpdate` from `editor-utils.ts` instead of `editor.setValue()` to preserve user state (cursor, scroll, undo history).
 - **Example file structure**:
   ```
   src/
     main.ts           # Plugin entry point, lifecycle management
     settings.ts       # Settings interface and defaults
-    commands/         # Command implementations
-      command1.ts
-      command2.ts
-    ui/              # UI components, modals, views
-      modal.ts
-      view.ts
     utils/           # Utility functions, helpers
-      helpers.ts
-      constants.ts
-    types.ts         # TypeScript interfaces and types
+      editor-utils.ts # Surgical editor updates
+      file-utils.ts   # Path and vault operations
+      image-processor.ts # Link regex and content generation
+      organizer.ts    # High-level orchestration
+    ui/              # UI components, modals, views
   ```
 - **Do not commit build artifacts**: Never commit `node_modules/`, `main.js`, or other generated files to version control.
 - Keep the plugin small. Avoid large dependencies. Prefer browser-compatible packages.
