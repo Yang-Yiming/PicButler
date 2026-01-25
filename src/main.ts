@@ -2,6 +2,8 @@ import { Plugin, TFile, Notice, MarkdownView, WorkspaceLeaf } from 'obsidian';
 import { DEFAULT_SETTINGS, PicButlerSettings, PicButlerSettingTab } from "./settings";
 import { FileOrganizer } from "./utils/organizer";
 import { validateImageBedPath, validateNamingRule } from "./utils/validation";
+import { Logger } from "./utils/logger";
+import { ConfirmationModal } from "./ui/confirmation-modal";
 
 export const VIEW_TYPE_IMAGE_BED = "picbutler-image-bed-view";
 
@@ -86,7 +88,21 @@ export default class PicButlerPlugin extends Plugin {
 			id: 'clear-unused-files',
 			name: 'Clear unused files in image bed',
 			callback: async () => {
-				await this.organizer.clearUnusedFiles();
+				new ConfirmationModal(
+					this.app,
+					"Are you sure you want to clear all unused files from the image bed? This action cannot be undone.",
+					async () => {
+						await this.organizer.clearUnusedFiles();
+					}
+				).open();
+			}
+		});
+
+		this.addCommand({
+			id: 'preview-clear-unused-files',
+			name: 'Preview clearing unused files (dry-run)',
+			callback: async () => {
+				await this.organizer.clearUnusedFiles(true);
 			}
 		});
 
@@ -94,7 +110,37 @@ export default class PicButlerPlugin extends Plugin {
 			id: 'reorganize-all-files',
 			name: 'Reorganize all files in image bed',
 			callback: async () => {
-				await this.organizer.reorganizeAllFiles();
+				new ConfirmationModal(
+					this.app,
+					"Are you sure you want to reorganize all files in the image bed? This will rename and move files according to your naming rules.",
+					async () => {
+						await this.organizer.reorganizeAllFiles();
+					}
+				).open();
+			}
+		});
+
+		this.addCommand({
+			id: 'preview-reorganize-all-files',
+			name: 'Preview reorganizing all files (dry-run)',
+			callback: async () => {
+				await this.organizer.reorganizeAllFiles(true);
+			}
+		});
+
+		this.addCommand({
+			id: 'show-statistics',
+			name: 'Show image bed statistics',
+			callback: async () => {
+				await this.organizer.showStatistics();
+			}
+		});
+
+		this.addCommand({
+			id: 'find-duplicates',
+			name: 'Find duplicate files in image bed',
+			callback: async () => {
+				await this.organizer.findDuplicates();
 			}
 		});
 
@@ -177,11 +223,18 @@ export default class PicButlerPlugin extends Plugin {
 		// Validate settings to prevent path traversal attacks
 		this.settings.imageBedPath = validateImageBedPath(this.settings.imageBedPath);
 		this.settings.namingRule = validateNamingRule(this.settings.namingRule);
+
+		// Initialize logger with settings
+		Logger.setLogLevel(this.settings.logLevel);
 	}
 
 	async saveSettings() {
 		this.updateExtensionsSet();
 		await this.saveData(this.settings);
+
+		// Update logger when settings change
+		Logger.setLogLevel(this.settings.logLevel);
+
 		if (this.settings.enableGui) {
 			await this.initGui();
 		}

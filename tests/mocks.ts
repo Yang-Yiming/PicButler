@@ -116,6 +116,7 @@ export const mockPlugin = {
         namingRule: "{{date}}_{{originalname}}",
         allowedExtensions: ["png", "jpg", "jpeg"],
         autoProcessPasted: true,
+        excludePatterns: [],
     },
     allowedExtensionsSet: new Set(["png", "jpg", "jpeg"]),
     saveSettings: vi.fn(),

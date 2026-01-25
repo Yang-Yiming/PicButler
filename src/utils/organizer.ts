@@ -3,12 +3,12 @@ import PicButlerPlugin from "../main";
 import { getAllLinksInText, generateNewName, getUpdatedContent } from "./image-processor";
 import { applySurgicalUpdate } from "./editor-utils";
 import { ensureFolderExists, getUniquePath, isExtensionAllowed } from "./file-utils";
+import { Logger } from "./logger";
+import { matchesAnyPattern } from "./path-matcher";
 
 export class FileOrganizer {
     app: App;
     plugin: PicButlerPlugin;
-
-    private readonly SAFETY_BUFFER = 60 * 1000; // 1 minute safety buffer
 
     constructor(app: App, plugin: PicButlerPlugin) {
         this.app = app;
@@ -18,8 +18,15 @@ export class FileOrganizer {
     async organizeFile(file: TFile, activeNote?: TFile | null, editor?: Editor, skipEditorUpdate: boolean = false): Promise<{ oldName: string, oldPath: string, file: TFile } | null> {
         if (!this.isAllowed(file)) return null;
 
+        // Check if file matches any exclude pattern
+        if (this.plugin.settings.excludePatterns.length > 0 &&
+            matchesAnyPattern(file.path, this.plugin.settings.excludePatterns)) {
+            Logger.debug(`File ${file.path} matches exclude pattern, skipping organization`);
+            return null;
+        }
+
         if (!this.app.vault.getAbstractFileByPath(file.path)) {
-            console.warn(`PicButler: File ${file.path} no longer exists.`);
+            Logger.warn(`File ${file.path} no longer exists.`);
             return null;
         }
 
@@ -47,15 +54,17 @@ export class FileOrganizer {
                 try {
                     this.replaceLinkInEditor(editor, oldName, oldPath, file, activeNote);
                 } catch (updateError) {
-                    console.error("PicButler: Link update failed after rename", updateError);
+                    Logger.error("Failed to update links in editor after moving file", updateError);
+                    new Notice(`PicButler: File moved successfully, but failed to update links in the current note. You may need to manually update the link to ${file.name}.`, 8000);
                 }
             }
 
             new Notice(`PicButler: Moved ${oldName} to ${finalPath}`);
             return { oldName, oldPath, file };
         } catch (error) {
-            console.error("PicButler: Error moving file", error);
-            new Notice(`PicButler: Failed to move ${oldName}. ${error instanceof Error ? error.message : String(error)}`);
+            Logger.error(`Error moving file ${oldName} to ${finalPath}`, error);
+            const errorMsg = error instanceof Error ? error.message : String(error);
+            new Notice(`PicButler: Failed to organize ${oldName}. ${errorMsg}\n\nTip: Check if the file is locked or if you have write permissions.`, 8000);
             return null;
         }
     }
@@ -150,7 +159,7 @@ export class FileOrganizer {
         return isExtensionAllowed(file.extension, this.plugin.allowedExtensionsSet);
     }
 
-    async clearUnusedFiles(): Promise<void> {
+    async clearUnusedFiles(dryRun: boolean = false): Promise<void> {
         const imageBedPath = normalizePath(this.plugin.settings.imageBedPath);
         const folder = this.app.vault.getAbstractFileByPath(imageBedPath);
         
@@ -204,18 +213,37 @@ export class FileOrganizer {
         }
 
         let deletedCount = 0;
+        const filesToDelete: TFile[] = [];
+
         for (const file of allFiles) {
             // Safety check: ensure it's actually inside the image bed
             if (!file.path.startsWith(imageBedPath + "/") && file.path !== imageBedPath) {
                 continue;
             }
-            
-            if (now - file.stat.mtime < this.SAFETY_BUFFER) continue;
+
+            // Use configurable safety buffer (convert minutes to milliseconds)
+            const safetyBufferMs = this.plugin.settings.safetyBufferMinutes * 60 * 1000;
+            if (now - file.stat.mtime < safetyBufferMs) continue;
 
             if (!usedFiles.has(file.path)) {
-                await this.app.vault.trash(file, true);
-                deletedCount++;
+                if (dryRun) {
+                    filesToDelete.push(file);
+                } else {
+                    await this.app.vault.trash(file, true);
+                    deletedCount++;
+                }
             }
+        }
+
+        if (dryRun) {
+            if (filesToDelete.length > 0) {
+                const preview = filesToDelete.slice(0, 10).map(f => `  - ${f.path}`).join('\n');
+                const more = filesToDelete.length > 10 ? `\n... and ${filesToDelete.length - 10} more` : '';
+                new Notice(`PicButler: Dry-run - Would delete ${filesToDelete.length} unused files:\n\n${preview}${more}`, 10000);
+            } else {
+                new Notice("PicButler: Dry-run - No unused files would be deleted.");
+            }
+            return;
         }
 
         if (deletedCount > 0) {
@@ -227,7 +255,7 @@ export class FileOrganizer {
         }
     }
 
-    async reorganizeAllFiles(): Promise<void> {
+    async reorganizeAllFiles(dryRun: boolean = false): Promise<void> {
         const imageBedPath = normalizePath(this.plugin.settings.imageBedPath);
         const folder = this.app.vault.getAbstractFileByPath(imageBedPath);
         
@@ -276,10 +304,12 @@ export class FileOrganizer {
         }
 
         let movedCount = 0;
+        const filesToMove: Array<{ file: TFile, oldPath: string, newPath: string }> = [];
+
         for (const file of allFiles) {
             const notes = imageToNotes.get(file.path);
             const activeNote = notes && notes.size > 0 ? Array.from(notes)[0] : null;
-            
+
             const oldName = file.name;
             const oldPath = file.path;
             const newName = generateNewName(file, this.plugin.settings.namingRule, activeNote);
@@ -290,19 +320,36 @@ export class FileOrganizer {
             const finalPath = getUniquePath(this.app.vault, targetPath, file.extension);
             if (finalPath === file.path) continue;
 
-            try {
-                await ensureFolderExists(this.app.vault, finalPath.substring(0, finalPath.lastIndexOf("/")));
-                await this.app.fileManager.renameFile(file, finalPath);
-                movedCount++;
+            if (dryRun) {
+                filesToMove.push({ file, oldPath, newPath: finalPath });
+            } else {
+                try {
+                    await ensureFolderExists(this.app.vault, finalPath.substring(0, finalPath.lastIndexOf("/")));
+                    await this.app.fileManager.renameFile(file, finalPath);
+                    movedCount++;
 
-                if (notes) {
-                    for (const note of notes) {
-                        await this.updateLinksInNote(note, oldName, oldPath, file);
+                    if (notes) {
+                        for (const note of notes) {
+                            await this.updateLinksInNote(note, oldName, oldPath, file);
+                        }
                     }
+                } catch (error) {
+                    Logger.error(`Failed to reorganize ${file.path} to ${finalPath}`, error);
+                    const errorMsg = error instanceof Error ? error.message : String(error);
+                    new Notice(`PicButler: Failed to reorganize ${file.name}. ${errorMsg}`, 6000);
                 }
-            } catch (error) {
-                console.error(`PicButler: Error reorganizing ${file.path}`, error);
             }
+        }
+
+        if (dryRun) {
+            if (filesToMove.length > 0) {
+                const preview = filesToMove.slice(0, 10).map(item => `  ${item.oldPath} → ${item.newPath}`).join('\n');
+                const more = filesToMove.length > 10 ? `\n... and ${filesToMove.length - 10} more` : '';
+                new Notice(`PicButler: Dry-run - Would reorganize ${filesToMove.length} files:\n\n${preview}${more}`, 10000);
+            } else {
+                new Notice("PicButler: Dry-run - No files would be reorganized.");
+            }
+            return;
         }
 
         if (movedCount > 0) {
@@ -343,5 +390,154 @@ export class FileOrganizer {
                 this.collectFiles(child, files);
             }
         }
+    }
+
+    async findDuplicates(): Promise<void> {
+        const imageBedPath = normalizePath(this.plugin.settings.imageBedPath);
+        const folder = this.app.vault.getAbstractFileByPath(imageBedPath);
+
+        if (!folder || !(folder instanceof TFolder)) {
+            new Notice("PicButler: Image bed folder not found.");
+            return;
+        }
+
+        const allFiles: TFile[] = [];
+        this.collectFiles(folder, allFiles);
+
+        if (allFiles.length === 0) {
+            new Notice("PicButler: No files found in image bed.");
+            return;
+        }
+
+        // Group files by size first (quick filter)
+        const sizeGroups = new Map<number, TFile[]>();
+        for (const file of allFiles) {
+            const size = file.stat.size;
+            if (!sizeGroups.has(size)) {
+                sizeGroups.set(size, []);
+            }
+            sizeGroups.get(size)?.push(file);
+        }
+
+        // Find potential duplicates (same size)
+        const duplicateGroups: TFile[][] = [];
+        for (const [size, files] of sizeGroups) {
+            if (files.length > 1) {
+                // Compare content for files with same size
+                const contentGroups = new Map<string, TFile[]>();
+                for (const file of files) {
+                    try {
+                        const content = await this.app.vault.readBinary(file);
+                        const contentStr = Array.from(new Uint8Array(content)).join(',');
+                        if (!contentGroups.has(contentStr)) {
+                            contentGroups.set(contentStr, []);
+                        }
+                        contentGroups.get(contentStr)?.push(file);
+                    } catch (error) {
+                        Logger.error(`Failed to read file ${file.path} for duplicate detection`, error);
+                    }
+                }
+
+                for (const group of contentGroups.values()) {
+                    if (group.length > 1) {
+                        duplicateGroups.push(group);
+                    }
+                }
+            }
+        }
+
+        if (duplicateGroups.length === 0) {
+            new Notice("PicButler: No duplicate files found.");
+            return;
+        }
+
+        // Build message
+        let message = `Found ${duplicateGroups.length} duplicate group(s):\n\n`;
+        for (let i = 0; i < Math.min(duplicateGroups.length, 5); i++) {
+            const group = duplicateGroups[i];
+            message += `Group ${i + 1} (${group.length} files):\n`;
+            for (const file of group) {
+                message += `  - ${file.path}\n`;
+            }
+            message += '\n';
+        }
+
+        if (duplicateGroups.length > 5) {
+            message += `... and ${duplicateGroups.length - 5} more group(s)`;
+        }
+
+        new Notice(message, 15000);
+        Logger.info("Duplicate detection completed", { duplicateGroups: duplicateGroups.length });
+    }
+
+    async showStatistics(): Promise<void> {
+        const imageBedPath = normalizePath(this.plugin.settings.imageBedPath);
+        const folder = this.app.vault.getAbstractFileByPath(imageBedPath);
+
+        if (!folder || !(folder instanceof TFolder)) {
+            new Notice("PicButler: Image bed folder not found.");
+            return;
+        }
+
+        const allFiles: TFile[] = [];
+        this.collectFiles(folder, allFiles);
+
+        if (allFiles.length === 0) {
+            new Notice("PicButler: No files found in image bed.");
+            return;
+        }
+
+        // Calculate statistics
+        let totalSize = 0;
+        const extensionCounts: Record<string, number> = {};
+        const now = Date.now();
+        const sevenDaysAgo = now - (7 * 24 * 60 * 60 * 1000);
+        let recentCount = 0;
+
+        for (const file of allFiles) {
+            totalSize += file.stat.size;
+
+            const ext = file.extension.toLowerCase();
+            extensionCounts[ext] = (extensionCounts[ext] || 0) + 1;
+
+            if (file.stat.ctime > sevenDaysAgo) {
+                recentCount++;
+            }
+        }
+
+        // Find unused files
+        const usedFiles = new Set<string>();
+        const resolvedLinks = this.app.metadataCache.resolvedLinks;
+        for (const notePath in resolvedLinks) {
+            for (const linkPath in resolvedLinks[notePath]) {
+                const dest = this.app.metadataCache.getFirstLinkpathDest(linkPath, notePath);
+                if (dest) usedFiles.add(dest.path);
+            }
+        }
+
+        const unusedCount = allFiles.filter(f => !usedFiles.has(f.path)).length;
+
+        // Format size
+        const formatSize = (bytes: number): string => {
+            if (bytes < 1024) return `${bytes} B`;
+            if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(2)} KB`;
+            return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+        };
+
+        // Build statistics message
+        const extBreakdown = Object.entries(extensionCounts)
+            .sort((a, b) => b[1] - a[1])
+            .map(([ext, count]) => `  ${ext}: ${count}`)
+            .join('\n');
+
+        const message = `PicButler Statistics\n\n` +
+            `Total Files: ${allFiles.length}\n` +
+            `Total Size: ${formatSize(totalSize)}\n` +
+            `Unused Files: ${unusedCount}\n` +
+            `Recently Added (7 days): ${recentCount}\n\n` +
+            `File Types:\n${extBreakdown}`;
+
+        new Notice(message, 10000);
+        Logger.info("Statistics displayed", { totalFiles: allFiles.length, totalSize, unusedCount });
     }
 }

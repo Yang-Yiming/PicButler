@@ -2,6 +2,8 @@
  * Validation utilities for settings to prevent security issues.
  */
 
+import { Logger } from "./logger";
+
 const DEFAULT_IMAGE_BED_PATH = "PicButler";
 const DEFAULT_NAMING_RULE = "{{date}}_{{originalname}}";
 
@@ -16,13 +18,13 @@ export function validateImageBedPath(path: string): string {
 
 	// Prevent path traversal
 	if (path.includes("..")) {
-		console.warn("PicButler: Invalid image bed path (contains '..'). Using default.");
+		Logger.warn("Invalid image bed path (contains '..'). Using default.");
 		return DEFAULT_IMAGE_BED_PATH;
 	}
 
 	// Prevent absolute paths (Unix and Windows)
 	if (path.startsWith("/") || /^[a-zA-Z]:/.test(path)) {
-		console.warn("PicButler: Invalid image bed path (absolute path). Using default.");
+		Logger.warn("Invalid image bed path (absolute path). Using default.");
 		return DEFAULT_IMAGE_BED_PATH;
 	}
 
@@ -40,7 +42,7 @@ export function validateNamingRule(rule: string): string {
 
 	// Prevent path traversal
 	if (rule.includes("..")) {
-		console.warn("PicButler: Invalid naming rule (contains '..'). Using default.");
+		Logger.warn("Invalid naming rule (contains '..'). Using default.");
 		return DEFAULT_NAMING_RULE;
 	}
 

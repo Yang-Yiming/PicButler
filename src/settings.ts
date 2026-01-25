@@ -2,6 +2,7 @@ import { App, PluginSettingTab, Setting, Notice } from "obsidian";
 import PicButlerPlugin from "./main";
 import { FolderSuggest } from "./ui/folder-suggest";
 import { validateImageBedPath, validateNamingRule } from "./utils/validation";
+import { LogLevel } from "./utils/logger";
 
 export interface PicButlerSettings {
 	imageBedPath: string;
@@ -9,6 +10,9 @@ export interface PicButlerSettings {
 	autoProcessPasted: boolean;
 	allowedExtensions: string[];
 	enableGui: boolean;
+	logLevel: LogLevel;
+	safetyBufferMinutes: number;
+	excludePatterns: string[];
 }
 
 export const DEFAULT_SETTINGS: PicButlerSettings = {
@@ -17,6 +21,9 @@ export const DEFAULT_SETTINGS: PicButlerSettings = {
 	autoProcessPasted: true,
 	allowedExtensions: ["png", "jpg", "jpeg", "gif", "svg", "webp", "mp4", "webm", "ogg", "mp3", "wav", "pdf"],
 	enableGui: true,
+	logLevel: LogLevel.WARN,
+	safetyBufferMinutes: 1,
+	excludePatterns: [],
 };
 
 export class PicButlerSettingTab extends PluginSettingTab {
@@ -102,6 +109,57 @@ export class PicButlerSettingTab extends PluginSettingTab {
 					.setValue(this.plugin.settings.allowedExtensions.join(","))
 					.onChange(async (value) => {
 						this.plugin.settings.allowedExtensions = value.split(",").map(s => s.trim()).filter(s => s !== "");
+						await this.plugin.saveSettings();
+					})
+			);
+
+		new Setting(containerEl)
+			.setName("Safety Buffer")
+			.setDesc("Minutes to wait before allowing deletion of recently modified files (prevents accidental deletion during active editing).")
+			.addText((text) =>
+				text
+					.setPlaceholder("1")
+					.setValue(String(this.plugin.settings.safetyBufferMinutes))
+					.onChange(async (value) => {
+						const minutes = parseInt(value);
+						if (!isNaN(minutes) && minutes >= 0 && minutes <= 60) {
+							this.plugin.settings.safetyBufferMinutes = minutes;
+							await this.plugin.saveSettings();
+						} else {
+							new Notice("Safety buffer must be between 0 and 60 minutes.");
+						}
+					})
+			);
+
+		new Setting(containerEl)
+			.setName("Log Level")
+			.setDesc("Control the verbosity of logging. Debug shows all messages, Error shows only errors.")
+			.addDropdown((dropdown) =>
+				dropdown
+					.addOption(String(LogLevel.DEBUG), "Debug")
+					.addOption(String(LogLevel.INFO), "Info")
+					.addOption(String(LogLevel.WARN), "Warning")
+					.addOption(String(LogLevel.ERROR), "Error")
+					.addOption(String(LogLevel.NONE), "None")
+					.setValue(String(this.plugin.settings.logLevel))
+					.onChange(async (value) => {
+						this.plugin.settings.logLevel = parseInt(value) as LogLevel;
+						await this.plugin.saveSettings();
+					})
+			);
+
+		new Setting(containerEl)
+			.setName("Exclude Patterns")
+			.setDesc("Comma-separated glob patterns for files to exclude from organization (e.g., Archive/**, Templates/**). Files matching these patterns won't be auto-organized.")
+			.addText((text) =>
+				text
+					.setPlaceholder("Archive/**, Templates/**")
+					.setValue(this.plugin.settings.excludePatterns.join(", "))
+					.onChange(async (value) => {
+						this.plugin.settings.excludePatterns = value
+							.split(",")
+							.map(s => s.trim())
+							.filter(s => s !== "");
 						await this.plugin.saveSettings();
 					})
 			);
