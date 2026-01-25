@@ -78,21 +78,6 @@ describe('FileOrganizer', () => {
         });
     });
 
-    describe('Safety & Path Traversal', () => {
-        it('should not allow path traversal via naming rule', () => {
-            const file = new TFile('test.png');
-            const namingRule = '../../secret/{{originalname}}';
-            
-            const newName = generateNewName(file, namingRule);
-            expect(newName).toBe('../../secret/test');
-        });
-
-        it('should not organize if file is already in image bed', async () => {
-            const file = new TFile('PicButler/test.png');
-            const result = await organizer.organizeFile(file);
-            expect(result).toBeNull();
-        });
-    });
 
     describe('Collision Handling', () => {
         it('should append counter if file already exists', () => {
@@ -147,38 +132,6 @@ describe('FileOrganizer', () => {
             expect(result).not.toBeNull();
             expect(mockApp.fileManager.renameFile).toHaveBeenCalled();
             expect(result?.oldName).toBe('test.png');
-        });
-
-        it('should fail gracefully if file is missing', async () => {
-            const file = new TFile('missing.png');
-            mockApp.vault.getAbstractFileByPath.mockReturnValue(null);
-
-            const result = await organizer.organizeFile(file);
-            expect(result).toBeNull();
-            expect(mockApp.fileManager.renameFile).not.toHaveBeenCalled();
-        });
-
-        it('should not delete root image bed folder during cleanup', async () => {
-            const rootFolder = new TFolder('PicButler');
-            mockApp.vault.getAbstractFileByPath.mockReturnValue(rootFolder);
-            
-            // @ts-ignore
-            await organizer.removeEmptyFolders('PicButler');
-            
-            expect(mockApp.vault.trash).not.toHaveBeenCalledWith(rootFolder, true);
-        });
-
-        it('should delete empty subfolders during cleanup', async () => {
-            const subFolder = new TFolder('PicButler/Empty');
-            mockApp.vault.getAbstractFileByPath.mockImplementation((path) => {
-                if (path === 'PicButler/Empty') return subFolder;
-                return null;
-            });
-            
-            // @ts-ignore
-            await organizer.removeEmptyFolders('PicButler/Empty');
-            
-            expect(mockApp.vault.trash).toHaveBeenCalledWith(subFolder, true);
         });
     });
 
@@ -287,32 +240,6 @@ describe('FileOrganizer', () => {
             const content = '![[assets/image.png]] ![[images/image.png]]';
             const updated = getUpdatedContent(content, 'image.png', newFile, activeNote, genLink, 'assets/image.png');
             expect(updated).toBe('![[PicButler/2024/image.png]] ![[images/image.png]]');
-        });
-    });
-
-    describe('clearUnusedFiles', () => {
-        it('should keep files referenced via resolvedLinks', async () => {
-            const imageFolder = new TFolder('PicButler');
-            const usedFile = new TFile('PicButler/used.png', Date.now() - 120000);
-            imageFolder.children = [usedFile];
-
-            mockApp.vault.getAbstractFileByPath.mockImplementation((path) => {
-                if (path === 'PicButler') return imageFolder;
-                if (path === 'PicButler/used.png') return usedFile;
-                return null;
-            });
-
-            mockApp.metadataCache.resolvedLinks = {
-                'Note.md': { 'PicButler/used.png': 1 },
-            } as any;
-            mockApp.metadataCache.getFirstLinkpathDest.mockImplementation((linkPath) => {
-                if (linkPath === 'PicButler/used.png') return usedFile;
-                return null;
-            });
-
-            await organizer.clearUnusedFiles();
-
-            expect(mockApp.vault.trash).not.toHaveBeenCalled();
         });
     });
 

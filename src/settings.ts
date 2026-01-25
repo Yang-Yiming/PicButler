@@ -1,6 +1,7 @@
 import { App, PluginSettingTab, Setting, Notice } from "obsidian";
 import PicButlerPlugin from "./main";
 import { FolderSuggest } from "./ui/folder-suggest";
+import { validateImageBedPath, validateNamingRule } from "./utils/validation";
 
 export interface PicButlerSettings {
 	imageBedPath: string;
@@ -52,7 +53,12 @@ export class PicButlerSettingTab extends PluginSettingTab {
 				text.setPlaceholder("e.g. PicButler")
 					.setValue(this.plugin.settings.imageBedPath)
 					.onChange(async (value) => {
-						this.plugin.settings.imageBedPath = value;
+						const validated = validateImageBedPath(value);
+						if (validated !== value) {
+							new Notice("Invalid image bed path. Using default.");
+							text.setValue(validated);
+						}
+						this.plugin.settings.imageBedPath = validated;
 						await this.plugin.saveSettings();
 					});
 			});
@@ -65,11 +71,12 @@ export class PicButlerSettingTab extends PluginSettingTab {
 					.setPlaceholder("{{date}}_{{originalname}}")
 					.setValue(this.plugin.settings.namingRule)
 					.onChange(async (value) => {
-						// Basic validation: prevent path traversal
-						if (value.includes("..")) {
-							return;
+						const validated = validateNamingRule(value);
+						if (validated !== value) {
+							new Notice("Invalid naming rule. Using default.");
+							text.setValue(validated);
 						}
-						this.plugin.settings.namingRule = value;
+						this.plugin.settings.namingRule = validated;
 						await this.plugin.saveSettings();
 					})
 			);

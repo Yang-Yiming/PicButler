@@ -1,6 +1,7 @@
 import { Plugin, TFile, Notice, MarkdownView, WorkspaceLeaf } from 'obsidian';
 import { DEFAULT_SETTINGS, PicButlerSettings, PicButlerSettingTab } from "./settings";
 import { FileOrganizer } from "./utils/organizer";
+import { validateImageBedPath, validateNamingRule } from "./utils/validation";
 
 export const VIEW_TYPE_IMAGE_BED = "picbutler-image-bed-view";
 
@@ -170,7 +171,12 @@ export default class PicButlerPlugin extends Plugin {
 	}
 
 	async loadSettings() {
-		this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+		const loadedData = await this.loadData();
+		this.settings = Object.assign({}, DEFAULT_SETTINGS, loadedData);
+
+		// Validate settings to prevent path traversal attacks
+		this.settings.imageBedPath = validateImageBedPath(this.settings.imageBedPath);
+		this.settings.namingRule = validateNamingRule(this.settings.namingRule);
 	}
 
 	async saveSettings() {
