@@ -159,25 +159,8 @@ export class FileOrganizer {
         return isExtensionAllowed(file.extension, this.plugin.allowedExtensionsSet);
     }
 
-    async clearUnusedFiles(dryRun: boolean = false): Promise<void> {
-        const imageBedPath = normalizePath(this.plugin.settings.imageBedPath);
-        const folder = this.app.vault.getAbstractFileByPath(imageBedPath);
-        
-        if (!folder || !(folder instanceof TFolder)) {
-            new Notice("PicButler: Image bed folder not found.");
-            return;
-        }
-
-        const allFiles: TFile[] = [];
-        this.collectFiles(folder, allFiles);
-
-        if (allFiles.length === 0) {
-            new Notice("PicButler: No files found in image bed.");
-            return;
-        }
-
+    private async collectUsedFilePaths(): Promise<Set<string>> {
         const usedFiles = new Set<string>();
-        const now = Date.now();
 
         // 1. Use resolved links from metadata cache
         const resolvedLinks = this.app.metadataCache.resolvedLinks;
@@ -212,6 +195,54 @@ export class FileOrganizer {
             }
         }
 
+        // 3. Scan canvas files for embedded file references
+        const canvasFiles = this.app.vault.getFiles().filter(f => f.extension === "canvas");
+        for (const canvasFile of canvasFiles) {
+            try {
+                const content = await this.app.vault.cachedRead(canvasFile);
+                const data = JSON.parse(content);
+                if (Array.isArray(data?.nodes)) {
+                    for (const node of data.nodes) {
+                        if (typeof node.file === "string") {
+                            const dest = this.app.metadataCache.getFirstLinkpathDest(node.file, canvasFile.path);
+                            if (dest) {
+                                usedFiles.add(dest.path);
+                            } else {
+                                // Try direct path match as fallback
+                                const direct = this.app.vault.getAbstractFileByPath(node.file);
+                                if (direct instanceof TFile) usedFiles.add(direct.path);
+                            }
+                        }
+                    }
+                }
+            } catch {
+                Logger.debug(`Failed to parse canvas file: ${canvasFile.path}`);
+            }
+        }
+
+        return usedFiles;
+    }
+
+    async clearUnusedFiles(dryRun: boolean = false): Promise<void> {
+        const imageBedPath = normalizePath(this.plugin.settings.imageBedPath);
+        const folder = this.app.vault.getAbstractFileByPath(imageBedPath);
+
+        if (!folder || !(folder instanceof TFolder)) {
+            new Notice("PicButler: Image bed folder not found.");
+            return;
+        }
+
+        const allFiles: TFile[] = [];
+        this.collectFiles(folder, allFiles);
+
+        if (allFiles.length === 0) {
+            new Notice("PicButler: No files found in image bed.");
+            return;
+        }
+
+        const usedFiles = await this.collectUsedFilePaths();
+        const now = Date.now();
+
         let deletedCount = 0;
         const filesToDelete: TFile[] = [];
 
@@ -229,7 +260,7 @@ export class FileOrganizer {
                 if (dryRun) {
                     filesToDelete.push(file);
                 } else {
-                    await this.app.vault.trash(file, true);
+                    await this.app.vault.trash(file, this.plugin.settings.useSystemTrash);
                     deletedCount++;
                 }
             }
@@ -376,7 +407,7 @@ export class FileOrganizer {
 
         // After checking subfolders, if this folder is now empty and it's not the root image bed, delete it
         if (folder.children.length === 0 && normalizedPath !== rootPath) {
-            await this.app.vault.trash(folder, true);
+            await this.app.vault.trash(folder, this.plugin.settings.useSystemTrash);
         }
     }
 
@@ -455,6 +486,7 @@ export class FileOrganizer {
         let message = `Found ${duplicateGroups.length} duplicate group(s):\n\n`;
         for (let i = 0; i < Math.min(duplicateGroups.length, 5); i++) {
             const group = duplicateGroups[i];
+            if (!group) continue;
             message += `Group ${i + 1} (${group.length} files):\n`;
             for (const file of group) {
                 message += `  - ${file.path}\n`;
@@ -506,14 +538,7 @@ export class FileOrganizer {
         }
 
         // Find unused files
-        const usedFiles = new Set<string>();
-        const resolvedLinks = this.app.metadataCache.resolvedLinks;
-        for (const notePath in resolvedLinks) {
-            for (const linkPath in resolvedLinks[notePath]) {
-                const dest = this.app.metadataCache.getFirstLinkpathDest(linkPath, notePath);
-                if (dest) usedFiles.add(dest.path);
-            }
-        }
+        const usedFiles = await this.collectUsedFilePaths();
 
         const unusedCount = allFiles.filter(f => !usedFiles.has(f.path)).length;
 

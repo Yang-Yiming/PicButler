@@ -12,6 +12,7 @@ export interface PicButlerSettings {
 	enableGui: boolean;
 	logLevel: LogLevel;
 	safetyBufferMinutes: number;
+	useSystemTrash: boolean;
 	excludePatterns: string[];
 }
 
@@ -23,6 +24,7 @@ export const DEFAULT_SETTINGS: PicButlerSettings = {
 	enableGui: true,
 	logLevel: LogLevel.WARN,
 	safetyBufferMinutes: 1,
+	useSystemTrash: false,
 	excludePatterns: [],
 };
 
@@ -128,6 +130,18 @@ export class PicButlerSettingTab extends PluginSettingTab {
 						} else {
 							new Notice("Safety buffer must be between 0 and 60 minutes.");
 						}
+					})
+			);
+
+		new Setting(containerEl)
+			.setName("Use System Trash")
+			.setDesc("When enabled, deleted files go to the system trash. When disabled, files go to Obsidian's .trash folder (safer, recoverable within the vault).")
+			.addToggle((toggle) =>
+				toggle
+					.setValue(this.plugin.settings.useSystemTrash)
+					.onChange(async (value) => {
+						this.plugin.settings.useSystemTrash = value;
+						await this.plugin.saveSettings();
 					})
 			);
 
