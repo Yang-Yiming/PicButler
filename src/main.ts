@@ -3,7 +3,7 @@ import { DEFAULT_SETTINGS, PicButlerSettings, PicButlerSettingTab } from "./sett
 import { FileOrganizer } from "./utils/organizer";
 import { validateImageBedPath, validateNamingRule } from "./utils/validation";
 import { Logger } from "./utils/logger";
-import { ConfirmationModal } from "./ui/confirmation-modal";
+import { PreviewModal } from "./ui/preview-modal";
 
 export const VIEW_TYPE_IMAGE_BED = "picbutler-image-bed-view";
 
@@ -13,11 +13,15 @@ export default class PicButlerPlugin extends Plugin {
 	allowedExtensionsSet: Set<string>;
 	ribbonIconEl: HTMLElement | null = null;
 	private guiRegistered = false;
+	private isActive = false;
+	private pendingPasteFiles: TFile[] = [];
+	private pasteDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 
 	async onload() {
 		await this.loadSettings();
 		this.updateExtensionsSet();
 		this.organizer = new FileOrganizer(this.app, this);
+		this.isActive = true;
 
 		// This adds a settings tab so the user can configure various aspects of the plugin
 		this.addSettingTab(new PicButlerSettingTab(this.app, this));
@@ -88,9 +92,13 @@ export default class PicButlerPlugin extends Plugin {
 			id: 'clear-unused-files',
 			name: 'Clear unused files in image bed',
 			callback: async () => {
-				new ConfirmationModal(
+				const result = await this.organizer.clearUnusedFiles(true);
+				if (!result || result.filesToDelete.length === 0) return;
+
+				new PreviewModal(
 					this.app,
-					"Are you sure you want to clear all unused files from the image bed? This action cannot be undone.",
+					"Clear Unused Files",
+					result.filesToDelete.map(f => ({ label: f.path, file: f })),
 					async () => {
 						await this.organizer.clearUnusedFiles();
 					}
@@ -102,7 +110,17 @@ export default class PicButlerPlugin extends Plugin {
 			id: 'preview-clear-unused-files',
 			name: 'Preview clearing unused files (dry-run)',
 			callback: async () => {
-				await this.organizer.clearUnusedFiles(true);
+				const result = await this.organizer.clearUnusedFiles(true);
+				if (!result || result.filesToDelete.length === 0) return;
+
+				new PreviewModal(
+					this.app,
+					"Preview: Unused Files",
+					result.filesToDelete.map(f => ({ label: f.path, file: f })),
+					async () => {
+						await this.organizer.clearUnusedFiles();
+					}
+				).open();
 			}
 		});
 
@@ -110,9 +128,16 @@ export default class PicButlerPlugin extends Plugin {
 			id: 'reorganize-all-files',
 			name: 'Reorganize all files in image bed',
 			callback: async () => {
-				new ConfirmationModal(
+				const result = await this.organizer.reorganizeAllFiles(true);
+				if (!result || result.filesToMove.length === 0) return;
+
+				new PreviewModal(
 					this.app,
-					"Are you sure you want to reorganize all files in the image bed? This will rename and move files according to your naming rules.",
+					"Reorganize Files",
+					result.filesToMove.map(item => ({
+						label: `${item.oldPath} → ${item.newPath}`,
+						file: item.file
+					})),
 					async () => {
 						await this.organizer.reorganizeAllFiles();
 					}
@@ -124,7 +149,20 @@ export default class PicButlerPlugin extends Plugin {
 			id: 'preview-reorganize-all-files',
 			name: 'Preview reorganizing all files (dry-run)',
 			callback: async () => {
-				await this.organizer.reorganizeAllFiles(true);
+				const result = await this.organizer.reorganizeAllFiles(true);
+				if (!result || result.filesToMove.length === 0) return;
+
+				new PreviewModal(
+					this.app,
+					"Preview: Reorganization",
+					result.filesToMove.map(item => ({
+						label: `${item.oldPath} → ${item.newPath}`,
+						file: item.file
+					})),
+					async () => {
+						await this.organizer.reorganizeAllFiles();
+					}
+				).open();
 			}
 		});
 
@@ -188,32 +226,61 @@ export default class PicButlerPlugin extends Plugin {
 					// Skip if already in image bed
 					if (file.path.startsWith(this.settings.imageBedPath)) return;
 
-					// Wait a bit to ensure the file is fully written and links are being created
-					// Also helps to avoid race conditions if multiple events fire
-					setTimeout(async () => {
-						// Safety check: ensure the plugin is still loaded
-						if (!(this as any)._loaded) return;
+					// Queue file for batch processing
+					this.pendingPasteFiles.push(file);
 
-						const activeView = this.app.workspace.getActiveViewOfType(MarkdownView);
-						if (!activeView || !activeView.file) return;
+					// Reset debounce timer — waits for rapid pastes to finish
+					if (this.pasteDebounceTimer) {
+						clearTimeout(this.pasteDebounceTimer);
+					}
 
-						const editor = activeView.editor;
-						const content = editor.getValue();
-
-						// Check if the file is referenced in the editor
-						const links = this.organizer.getAttachmentsInNote(activeView.file, content);
-						const isLinked = Array.from(links).some(f => f.path === file.path);
-
-						if (isLinked) {
-							await this.organizer.organizeFile(file, activeView.file, editor);
-						}
+					this.pasteDebounceTimer = setTimeout(() => {
+						this.pasteDebounceTimer = null;
+						this.processPendingPastes();
 					}, 600);
 				}
 			})
 		);
 	}
 
+	private async processPendingPastes(): Promise<void> {
+		if (!this.isActive) return;
+
+		const files = this.pendingPasteFiles.splice(0);
+		if (files.length === 0) return;
+
+		const activeView = this.app.workspace.getActiveViewOfType(MarkdownView);
+		if (!activeView || !activeView.file) return;
+
+		const editor = activeView.editor;
+		const content = editor.getValue();
+
+		// Filter to files actually referenced in the editor
+		const links = this.organizer.getAttachmentsInNote(activeView.file, content);
+		const linkedFiles = files.filter(f =>
+			this.app.vault.getAbstractFileByPath(f.path) &&
+			Array.from(links).some(l => l.path === f.path)
+		);
+
+		if (linkedFiles.length === 0) return;
+
+		if (linkedFiles.length === 1) {
+			const file = linkedFiles[0];
+			if (file) {
+				await this.organizer.organizeFile(file, activeView.file, editor);
+			}
+		} else {
+			await this.organizer.organizeFiles(linkedFiles, activeView.file, editor);
+		}
+	}
+
 	onunload() {
+		this.isActive = false;
+		if (this.pasteDebounceTimer) {
+			clearTimeout(this.pasteDebounceTimer);
+			this.pasteDebounceTimer = null;
+		}
+		this.pendingPasteFiles = [];
 	}
 
 	async loadSettings() {

@@ -146,3 +146,86 @@ export function getUpdatedContent(
 
     return newContent;
 }
+
+export interface BatchReplacement {
+    oldName: string;
+    oldPath?: string;
+    newFile: TFile;
+}
+
+/**
+ * Batch-updates content by replacing links for multiple files in a single pass per link format.
+ * More efficient than calling getUpdatedContent() in a loop.
+ */
+export function getBatchUpdatedContent(
+    content: string,
+    replacements: BatchReplacement[],
+    activeNote: TFile,
+    generateMarkdownLink: (file: TFile, sourcePath: string, subpath?: string, alias?: string) => string,
+): string {
+    if (replacements.length === 0) return content;
+
+    // Pre-compute replacement metadata for each entry
+    const entries = replacements.map(r => {
+        const encodedNewPath = r.newFile.path.split('/').map(p => encodeURIComponent(p).replace(/\(/g, "%28").replace(/\)/g, "%29")).join('/');
+        const newLink = generateMarkdownLink(r.newFile, activeNote.path);
+        const newMdPath = newLink.match(/\((.*?)\)/)?.[1] || encodedNewPath;
+        const normalizedOldPath = r.oldPath ? r.oldPath.replace(/\\/g, "/") : undefined;
+        return { ...r, encodedNewPath, newMdPath, normalizedOldPath };
+    });
+
+    const findReplacement = (rawLink: string) => {
+        if (!rawLink) return undefined;
+        const basePart = rawLink.split(/[?#]/)[0];
+        if (!basePart) return undefined;
+        const base = basePart.replace(/\\/g, "/");
+        const decoded = (() => {
+            try { return decodeURIComponent(base); } catch { return base; }
+        })();
+
+        for (const entry of entries) {
+            if (entry.normalizedOldPath) {
+                if (decoded.includes("/")) {
+                    if (decoded === entry.normalizedOldPath) return entry;
+                } else if (decoded === entry.oldName) {
+                    return entry;
+                }
+            } else {
+                const basename = decoded.split("/").pop();
+                if (basename === entry.oldName) return entry;
+            }
+        }
+        return undefined;
+    };
+
+    let newContent = content;
+
+    // 1. HTML tags — single pass
+    newContent = newContent.replace(/((?:src|href|data-src)\s*=\s*)(?:(["'])(.*?)\2|([^"'>\s]+))/gi, (match, p1: string, p2: string | undefined, p3: string | undefined, p4: string | undefined) => {
+        const url = p3 || p4 || "";
+        const quote = p2 || "";
+        const entry = findReplacement(url);
+        if (!entry) return match;
+        const useEncoded = url.includes("%") || url !== decodeURIComponent(url);
+        return `${p1}${quote}${useEncoded ? entry.encodedNewPath : entry.newFile.path}${quote}`;
+    });
+
+    // 2. WikiLinks — single pass
+    newContent = newContent.replace(/(!?\[\[)([^\]|#]+)(\|.*?)?(\]\])/g, (match, p1: string, target: string, aliasPart: string | undefined, p4: string) => {
+        const entry = findReplacement(target);
+        if (!entry) return match;
+        const alias = aliasPart ? aliasPart.substring(1) : undefined;
+        const link = generateMarkdownLink(entry.newFile, activeNote.path, undefined, alias);
+        return (p1.startsWith('!') && !link.startsWith('!') ? '!' : '') + link;
+    });
+
+    // 3. Markdown links — single pass
+    newContent = newContent.replace(/(\]\()([^\)]*)(\))/g, (match, p1: string, target: string, p3: string) => {
+        const entry = findReplacement(target);
+        if (!entry) return match;
+        const useEncoded = target.includes("%") || target !== decodeURIComponent(target);
+        return `${p1}${useEncoded ? entry.encodedNewPath : entry.newMdPath}${p3}`;
+    });
+
+    return newContent;
+}

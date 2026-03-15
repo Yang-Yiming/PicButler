@@ -1,6 +1,6 @@
 import { App, TFile, normalizePath, Notice, Editor, TFolder } from "obsidian";
 import PicButlerPlugin from "../main";
-import { getAllLinksInText, generateNewName, getUpdatedContent } from "./image-processor";
+import { getAllLinksInText, generateNewName, getUpdatedContent, getBatchUpdatedContent } from "./image-processor";
 import { applySurgicalUpdate } from "./editor-utils";
 import { ensureFolderExists, getUniquePath, isExtensionAllowed } from "./file-utils";
 import { Logger } from "./logger";
@@ -9,10 +9,29 @@ import { matchesAnyPattern } from "./path-matcher";
 export class FileOrganizer {
     app: App;
     plugin: PicButlerPlugin;
+    private isOperating = false;
+    private usedFilePathsCache: { data: Set<string>, timestamp: number } | null = null;
+    private static readonly CACHE_TTL_MS = 5000; // 5 seconds
 
     constructor(app: App, plugin: PicButlerPlugin) {
         this.app = app;
         this.plugin = plugin;
+    }
+
+    /**
+     * Acquires the operation lock. Returns false if another operation is in progress.
+     */
+    private acquireLock(): boolean {
+        if (this.isOperating) {
+            new Notice("PicButler: Another operation is in progress. Please wait.");
+            return false;
+        }
+        this.isOperating = true;
+        return true;
+    }
+
+    private releaseLock(): void {
+        this.isOperating = false;
     }
 
     async organizeFile(file: TFile, activeNote?: TFile | null, editor?: Editor, skipEditorUpdate: boolean = false): Promise<{ oldName: string, oldPath: string, file: TFile } | null> {
@@ -70,32 +89,37 @@ export class FileOrganizer {
     }
 
     async organizeFiles(files: TFile[], activeNote: TFile, editor: Editor): Promise<void> {
-        const processedFiles: { oldName: string, oldPath: string, file: TFile }[] = [];
+        if (!this.acquireLock()) return;
+        try {
+            const processedFiles: { oldName: string, oldPath: string, file: TFile }[] = [];
 
-        for (const file of files) {
-            const result = await this.organizeFile(file, activeNote, editor, true);
-            if (result) {
-                processedFiles.push(result);
+            for (const file of files) {
+                const result = await this.organizeFile(file, activeNote, editor, true);
+                if (result) {
+                    processedFiles.push(result);
+                }
             }
-        }
 
-        if (processedFiles.length > 0) {
-            let content = editor.getValue();
+            if (processedFiles.length > 0) {
+                const content = editor.getValue();
 
-            for (const item of processedFiles) {
-                content = getUpdatedContent(
-                    content, 
-                    item.oldName,
-                    item.file,
+                const newContent = getBatchUpdatedContent(
+                    content,
+                    processedFiles.map(item => ({
+                        oldName: item.oldName,
+                        oldPath: item.oldPath,
+                        newFile: item.file,
+                    })),
                     activeNote,
                     this.app.fileManager.generateMarkdownLink.bind(this.app.fileManager),
-                    item.oldPath,
                 );
-            }
 
-            applySurgicalUpdate(editor, content);
-            
-            new Notice(`PicButler: Organized ${processedFiles.length} files.`);
+                applySurgicalUpdate(editor, newContent);
+
+                new Notice(`PicButler: Organized ${processedFiles.length} files.`);
+            }
+        } finally {
+            this.releaseLock();
         }
     }
 
@@ -160,6 +184,18 @@ export class FileOrganizer {
     }
 
     private async collectUsedFilePaths(): Promise<Set<string>> {
+        // Return cached result if still fresh
+        if (this.usedFilePathsCache &&
+            Date.now() - this.usedFilePathsCache.timestamp < FileOrganizer.CACHE_TTL_MS) {
+            return this.usedFilePathsCache.data;
+        }
+
+        const result = await this._collectUsedFilePaths();
+        this.usedFilePathsCache = { data: result, timestamp: Date.now() };
+        return result;
+    }
+
+    private async _collectUsedFilePaths(): Promise<Set<string>> {
         const usedFiles = new Set<string>();
 
         // 1. Use resolved links from metadata cache
@@ -223,7 +259,16 @@ export class FileOrganizer {
         return usedFiles;
     }
 
-    async clearUnusedFiles(dryRun: boolean = false): Promise<void> {
+    async clearUnusedFiles(dryRun: boolean = false): Promise<{ filesToDelete: TFile[] } | void> {
+        if (!this.acquireLock()) return;
+        try {
+            return await this._clearUnusedFiles(dryRun);
+        } finally {
+            this.releaseLock();
+        }
+    }
+
+    private async _clearUnusedFiles(dryRun: boolean = false): Promise<{ filesToDelete: TFile[] } | void> {
         const imageBedPath = normalizePath(this.plugin.settings.imageBedPath);
         const folder = this.app.vault.getAbstractFileByPath(imageBedPath);
 
@@ -267,14 +312,10 @@ export class FileOrganizer {
         }
 
         if (dryRun) {
-            if (filesToDelete.length > 0) {
-                const preview = filesToDelete.slice(0, 10).map(f => `  - ${f.path}`).join('\n');
-                const more = filesToDelete.length > 10 ? `\n... and ${filesToDelete.length - 10} more` : '';
-                new Notice(`PicButler: Dry-run - Would delete ${filesToDelete.length} unused files:\n\n${preview}${more}`, 10000);
-            } else {
-                new Notice("PicButler: Dry-run - No unused files would be deleted.");
+            if (filesToDelete.length === 0) {
+                new Notice("PicButler: No unused files would be deleted.");
             }
-            return;
+            return { filesToDelete };
         }
 
         if (deletedCount > 0) {
@@ -286,7 +327,16 @@ export class FileOrganizer {
         }
     }
 
-    async reorganizeAllFiles(dryRun: boolean = false): Promise<void> {
+    async reorganizeAllFiles(dryRun: boolean = false): Promise<{ filesToMove: Array<{ file: TFile, oldPath: string, newPath: string }> } | void> {
+        if (!this.acquireLock()) return;
+        try {
+            return await this._reorganizeAllFiles(dryRun);
+        } finally {
+            this.releaseLock();
+        }
+    }
+
+    private async _reorganizeAllFiles(dryRun: boolean = false): Promise<{ filesToMove: Array<{ file: TFile, oldPath: string, newPath: string }> } | void> {
         const imageBedPath = normalizePath(this.plugin.settings.imageBedPath);
         const folder = this.app.vault.getAbstractFileByPath(imageBedPath);
         
@@ -373,14 +423,10 @@ export class FileOrganizer {
         }
 
         if (dryRun) {
-            if (filesToMove.length > 0) {
-                const preview = filesToMove.slice(0, 10).map(item => `  ${item.oldPath} → ${item.newPath}`).join('\n');
-                const more = filesToMove.length > 10 ? `\n... and ${filesToMove.length - 10} more` : '';
-                new Notice(`PicButler: Dry-run - Would reorganize ${filesToMove.length} files:\n\n${preview}${more}`, 10000);
-            } else {
-                new Notice("PicButler: Dry-run - No files would be reorganized.");
+            if (filesToMove.length === 0) {
+                new Notice("PicButler: No files would be reorganized.");
             }
-            return;
+            return { filesToMove };
         }
 
         if (movedCount > 0) {
@@ -423,7 +469,25 @@ export class FileOrganizer {
         }
     }
 
+    private static readonly MAX_DUPLICATE_FILE_SIZE = 100 * 1024 * 1024; // 100MB
+
+    private async hashFile(file: TFile): Promise<string> {
+        const content = await this.app.vault.readBinary(file);
+        const hashBuffer = await crypto.subtle.digest("SHA-256", content);
+        const hashArray = new Uint8Array(hashBuffer);
+        return Array.from(hashArray).map(b => b.toString(16).padStart(2, "0")).join("");
+    }
+
     async findDuplicates(): Promise<void> {
+        if (!this.acquireLock()) return;
+        try {
+            await this._findDuplicates();
+        } finally {
+            this.releaseLock();
+        }
+    }
+
+    private async _findDuplicates(): Promise<void> {
         const imageBedPath = normalizePath(this.plugin.settings.imageBedPath);
         const folder = this.app.vault.getAbstractFileByPath(imageBedPath);
 
@@ -442,34 +506,37 @@ export class FileOrganizer {
 
         // Group files by size first (quick filter)
         const sizeGroups = new Map<number, TFile[]>();
+        let skippedCount = 0;
         for (const file of allFiles) {
             const size = file.stat.size;
+            if (size > FileOrganizer.MAX_DUPLICATE_FILE_SIZE) {
+                skippedCount++;
+                continue;
+            }
             if (!sizeGroups.has(size)) {
                 sizeGroups.set(size, []);
             }
             sizeGroups.get(size)?.push(file);
         }
 
-        // Find potential duplicates (same size)
+        // Find potential duplicates (same size, then compare by hash)
         const duplicateGroups: TFile[][] = [];
-        for (const [size, files] of sizeGroups) {
+        for (const [, files] of sizeGroups) {
             if (files.length > 1) {
-                // Compare content for files with same size
-                const contentGroups = new Map<string, TFile[]>();
+                const hashGroups = new Map<string, TFile[]>();
                 for (const file of files) {
                     try {
-                        const content = await this.app.vault.readBinary(file);
-                        const contentStr = Array.from(new Uint8Array(content)).join(',');
-                        if (!contentGroups.has(contentStr)) {
-                            contentGroups.set(contentStr, []);
+                        const hash = await this.hashFile(file);
+                        if (!hashGroups.has(hash)) {
+                            hashGroups.set(hash, []);
                         }
-                        contentGroups.get(contentStr)?.push(file);
+                        hashGroups.get(hash)?.push(file);
                     } catch (error) {
                         Logger.error(`Failed to read file ${file.path} for duplicate detection`, error);
                     }
                 }
 
-                for (const group of contentGroups.values()) {
+                for (const group of hashGroups.values()) {
                     if (group.length > 1) {
                         duplicateGroups.push(group);
                     }
@@ -478,7 +545,8 @@ export class FileOrganizer {
         }
 
         if (duplicateGroups.length === 0) {
-            new Notice("PicButler: No duplicate files found.");
+            const skippedMsg = skippedCount > 0 ? ` (${skippedCount} files over 100MB were skipped)` : "";
+            new Notice(`PicButler: No duplicate files found.${skippedMsg}`);
             return;
         }
 
@@ -497,12 +565,24 @@ export class FileOrganizer {
         if (duplicateGroups.length > 5) {
             message += `... and ${duplicateGroups.length - 5} more group(s)`;
         }
+        if (skippedCount > 0) {
+            message += `\n(${skippedCount} files over 100MB were skipped)`;
+        }
 
         new Notice(message, 15000);
         Logger.info("Duplicate detection completed", { duplicateGroups: duplicateGroups.length });
     }
 
     async showStatistics(): Promise<void> {
+        if (!this.acquireLock()) return;
+        try {
+            await this._showStatistics();
+        } finally {
+            this.releaseLock();
+        }
+    }
+
+    private async _showStatistics(): Promise<void> {
         const imageBedPath = normalizePath(this.plugin.settings.imageBedPath);
         const folder = this.app.vault.getAbstractFileByPath(imageBedPath);
 

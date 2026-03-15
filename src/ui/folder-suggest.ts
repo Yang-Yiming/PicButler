@@ -2,24 +2,24 @@ import { AbstractInputSuggest, App, TFolder } from "obsidian";
 
 export class FolderSuggest extends AbstractInputSuggest<TFolder> {
     inputEl: HTMLInputElement;
+    private cachedFolders: TFolder[] | null = null;
 
     constructor(app: App, inputEl: HTMLInputElement) {
         super(app, inputEl);
         this.inputEl = inputEl;
     }
 
-    getSuggestions(query: string): TFolder[] {
-        const folders = this.app.vault.getAllLoadedFiles().filter(f => f instanceof TFolder) as TFolder[];
-        const suggestions: TFolder[] = [];
-        const lowerCaseQuery = query.toLowerCase();
-
-        for (const folder of folders) {
-            if (folder.path.toLowerCase().contains(lowerCaseQuery)) {
-                suggestions.push(folder);
-            }
+    private getFolders(): TFolder[] {
+        if (!this.cachedFolders) {
+            this.cachedFolders = this.app.vault.getAllLoadedFiles().filter(f => f instanceof TFolder) as TFolder[];
         }
+        return this.cachedFolders;
+    }
 
-        return suggestions;
+    getSuggestions(query: string): TFolder[] {
+        const folders = this.getFolders();
+        const lowerCaseQuery = query.toLowerCase();
+        return folders.filter(folder => folder.path.toLowerCase().contains(lowerCaseQuery));
     }
 
     renderSuggestion(folder: TFolder, el: HTMLElement): void {

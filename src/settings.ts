@@ -42,17 +42,8 @@ export class PicButlerSettingTab extends PluginSettingTab {
 		containerEl.empty();
 		containerEl.createEl("h2", { text: "PicButler Settings" });
 
-		new Setting(containerEl)
-			.setName("Enable GUI")
-			.setDesc("Enable the image bed GUI in the left sidebar.")
-			.addToggle((toggle) =>
-				toggle
-					.setValue(this.plugin.settings.enableGui)
-					.onChange(async (value) => {
-						this.plugin.settings.enableGui = value;
-						await this.plugin.saveSettings();
-					})
-			);
+		// --- Organization Section ---
+		containerEl.createEl("h3", { text: "Organization" });
 
 		new Setting(containerEl)
 			.setName("Image Bed Path")
@@ -64,7 +55,7 @@ export class PicButlerSettingTab extends PluginSettingTab {
 					.onChange(async (value) => {
 						const validated = validateImageBedPath(value);
 						if (validated !== value) {
-							new Notice("Invalid image bed path. Using default.");
+							new Notice(`PicButler: Image bed path cannot contain '..' or be absolute — reset to '${validated}'.`);
 							text.setValue(validated);
 						}
 						this.plugin.settings.imageBedPath = validated;
@@ -82,7 +73,7 @@ export class PicButlerSettingTab extends PluginSettingTab {
 					.onChange(async (value) => {
 						const validated = validateNamingRule(value);
 						if (validated !== value) {
-							new Notice("Invalid naming rule. Using default.");
+							new Notice(`PicButler: Naming rule cannot contain '..' — reset to '${validated}'.`);
 							text.setValue(validated);
 						}
 						this.plugin.settings.namingRule = validated;
@@ -104,16 +95,43 @@ export class PicButlerSettingTab extends PluginSettingTab {
 
 		new Setting(containerEl)
 			.setName("Allowed Extensions")
-			.setDesc("Comma-separated list of file extensions to handle.")
+			.setDesc("Comma-separated list of file extensions to handle (letters and numbers only, no dots).")
 			.addText((text) =>
 				text
 					.setPlaceholder("png,jpg,jpeg...")
 					.setValue(this.plugin.settings.allowedExtensions.join(","))
 					.onChange(async (value) => {
-						this.plugin.settings.allowedExtensions = value.split(",").map(s => s.trim()).filter(s => s !== "");
+						const extensions = value
+							.split(",")
+							.map(s => s.trim().replace(/^\./, "").toLowerCase())
+							.filter(s => /^[a-zA-Z0-9]{1,10}$/.test(s));
+						if (extensions.length === 0) {
+							new Notice("PicButler: No valid extensions found. Keeping current settings.");
+							return;
+						}
+						this.plugin.settings.allowedExtensions = extensions;
 						await this.plugin.saveSettings();
 					})
 			);
+
+		new Setting(containerEl)
+			.setName("Exclude Patterns")
+			.setDesc("Comma-separated glob patterns for files to exclude from organization (e.g., Archive/**, Templates/**). Files matching these patterns won't be auto-organized.")
+			.addText((text) =>
+				text
+					.setPlaceholder("Archive/**, Templates/**")
+					.setValue(this.plugin.settings.excludePatterns.join(", "))
+					.onChange(async (value) => {
+						this.plugin.settings.excludePatterns = value
+							.split(",")
+							.map(s => s.trim())
+							.filter(s => s !== "");
+						await this.plugin.saveSettings();
+					})
+			);
+
+		// --- Safety Section ---
+		containerEl.createEl("h3", { text: "Safety" });
 
 		new Setting(containerEl)
 			.setName("Safety Buffer")
@@ -128,7 +146,7 @@ export class PicButlerSettingTab extends PluginSettingTab {
 							this.plugin.settings.safetyBufferMinutes = minutes;
 							await this.plugin.saveSettings();
 						} else {
-							new Notice("Safety buffer must be between 0 and 60 minutes.");
+							new Notice("PicButler: Safety buffer must be between 0 and 60 minutes.");
 						}
 					})
 			);
@@ -141,6 +159,21 @@ export class PicButlerSettingTab extends PluginSettingTab {
 					.setValue(this.plugin.settings.useSystemTrash)
 					.onChange(async (value) => {
 						this.plugin.settings.useSystemTrash = value;
+						await this.plugin.saveSettings();
+					})
+			);
+
+		// --- Display Section ---
+		containerEl.createEl("h3", { text: "Display" });
+
+		new Setting(containerEl)
+			.setName("Enable GUI")
+			.setDesc("Enable the image bed GUI in the left sidebar.")
+			.addToggle((toggle) =>
+				toggle
+					.setValue(this.plugin.settings.enableGui)
+					.onChange(async (value) => {
+						this.plugin.settings.enableGui = value;
 						await this.plugin.saveSettings();
 					})
 			);
@@ -158,22 +191,6 @@ export class PicButlerSettingTab extends PluginSettingTab {
 					.setValue(String(this.plugin.settings.logLevel))
 					.onChange(async (value) => {
 						this.plugin.settings.logLevel = parseInt(value) as LogLevel;
-						await this.plugin.saveSettings();
-					})
-			);
-
-		new Setting(containerEl)
-			.setName("Exclude Patterns")
-			.setDesc("Comma-separated glob patterns for files to exclude from organization (e.g., Archive/**, Templates/**). Files matching these patterns won't be auto-organized.")
-			.addText((text) =>
-				text
-					.setPlaceholder("Archive/**, Templates/**")
-					.setValue(this.plugin.settings.excludePatterns.join(", "))
-					.onChange(async (value) => {
-						this.plugin.settings.excludePatterns = value
-							.split(",")
-							.map(s => s.trim())
-							.filter(s => s !== "");
 						await this.plugin.saveSettings();
 					})
 			);
