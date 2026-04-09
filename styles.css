@@ -183,6 +183,19 @@
     backdrop-filter: blur(8px);
 }
 
+.picbutler-group-badge.is-expanded {
+    gap: 5px;
+    padding: 0 10px;
+}
+
+.picbutler-group-badge.is-expanded svg {
+    flex: 0 0 auto;
+}
+
+.picbutler-group-badge.is-expanded span {
+    line-height: 1;
+}
+
 .picbutler-group-card.is-expanded .picbutler-group-badge {
     background: color-mix(in srgb, var(--interactive-accent) 84%, black 16%);
 }

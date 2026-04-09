@@ -317,10 +317,15 @@ export class ImageBedView extends ItemView {
         });
 
         const badge = stack.createEl("div", {
-            cls: "picbutler-group-badge",
-            text: `${group.files.length}`
+            cls: `picbutler-group-badge${isExpanded ? " is-expanded" : ""}`,
         });
-        badge.title = `${group.files.length} files`;
+        if (isExpanded) {
+            badge.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m18 15-6-6-6 6"/></svg><span>Collapse</span>`;
+            badge.title = "Collapse group";
+        } else {
+            badge.setText(String(group.files.length));
+            badge.title = `${group.files.length} files`;
+        }
 
         const nameLabel = card.createEl("div", { cls: "picbutler-image-name", text: group.label });
         nameLabel.title = group.label;
