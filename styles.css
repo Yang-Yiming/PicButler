@@ -184,16 +184,12 @@
 }
 
 .picbutler-group-badge.is-expanded {
-    gap: 5px;
-    padding: 0 10px;
+    min-width: 28px;
+    padding: 0;
 }
 
 .picbutler-group-badge.is-expanded svg {
     flex: 0 0 auto;
-}
-
-.picbutler-group-badge.is-expanded span {
-    line-height: 1;
 }
 
 .picbutler-group-card.is-expanded .picbutler-group-badge {

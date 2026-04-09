@@ -43,7 +43,7 @@ export class ImageBedView extends ItemView {
     private searchQuery: string = "";
     private refreshTimer: ReturnType<typeof setTimeout> | null = null;
     private selectedFiles: Set<string> = new Set();
-    private activeGroupId: string | null = null;
+    private expandedGroupIds: Set<string> = new Set();
     private selectionMode = false;
 
     constructor(leaf: WorkspaceLeaf, plugin: PicButlerPlugin) {
@@ -236,16 +236,15 @@ export class ImageBedView extends ItemView {
 
         files.sort((a, b) => b.stat.mtime - a.stat.mtime);
         const groups = this.groupFiles(files, imageBedPath);
-        const activeGroup = this.activeGroupId
-            ? groups.find((group) => group.id === this.activeGroupId) ?? null
-            : null;
-
-        if (this.activeGroupId && !activeGroup) {
-            this.activeGroupId = null;
-        }
+        const validGroupIds = new Set(groups.map((group) => group.id));
+        this.expandedGroupIds.forEach((groupId) => {
+            if (!validGroupIds.has(groupId)) {
+                this.expandedGroupIds.delete(groupId);
+            }
+        });
 
         for (const group of groups) {
-            this.renderGroupCard(grid, group, activeGroup?.id === group.id);
+            this.renderGroupCard(grid, group, this.expandedGroupIds.has(group.id));
         }
     }
 
@@ -320,7 +319,7 @@ export class ImageBedView extends ItemView {
             cls: `picbutler-group-badge${isExpanded ? " is-expanded" : ""}`,
         });
         if (isExpanded) {
-            badge.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m18 15-6-6-6 6"/></svg><span>Collapse</span>`;
+            badge.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15h12"/></svg>`;
             badge.title = "Collapse group";
         } else {
             badge.setText(String(group.files.length));
@@ -336,7 +335,11 @@ export class ImageBedView extends ItemView {
         });
 
         card.addEventListener("click", () => {
-            this.activeGroupId = this.activeGroupId === group.id ? null : group.id;
+            if (this.expandedGroupIds.has(group.id)) {
+                this.expandedGroupIds.delete(group.id);
+            } else {
+                this.expandedGroupIds.add(group.id);
+            }
             this.updateGrid(grid);
         });
 
