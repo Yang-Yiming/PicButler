@@ -30,11 +30,20 @@ function formatDate(timestamp: number): string {
     return `${months[d.getMonth()]} ${d.getDate()}`;
 }
 
+interface ImageBedGroup {
+    id: string;
+    label: string;
+    files: TFile[];
+    latestMtime: number;
+    totalSize: number;
+}
+
 export class ImageBedView extends ItemView {
     plugin: PicButlerPlugin;
     private searchQuery: string = "";
     private refreshTimer: ReturnType<typeof setTimeout> | null = null;
     private selectedFiles: Set<string> = new Set();
+    private activeGroupId: string | null = null;
     private selectionMode = false;
 
     constructor(leaf: WorkspaceLeaf, plugin: PicButlerPlugin) {
@@ -225,161 +234,245 @@ export class ImageBedView extends ItemView {
             return;
         }
 
-        // Sort files by mtime descending (newest first)
         files.sort((a, b) => b.stat.mtime - a.stat.mtime);
+        const groups = this.groupFiles(files, imageBedPath);
+        const activeGroup = this.activeGroupId
+            ? groups.find((group) => group.id === this.activeGroupId) ?? null
+            : null;
+
+        if (this.activeGroupId && !activeGroup) {
+            this.activeGroupId = null;
+        }
+
+        for (const group of groups) {
+            this.renderGroupCard(grid, group, activeGroup?.id === group.id);
+        }
+    }
+
+    private groupFiles(files: TFile[], imageBedPath: string): ImageBedGroup[] {
+        const grouped = new Map<string, ImageBedGroup>();
 
         for (const file of files) {
-            const isImage = IMAGE_EXTENSIONS.has(file.extension.toLowerCase());
-            const isSelected = this.selectedFiles.has(file.path);
+            const relativeDir = this.getRelativeGroupPath(file, imageBedPath);
+            const existing = grouped.get(relativeDir);
 
-            const item = grid.createEl("div", {
-                cls: `picbutler-image-item${isSelected ? " is-selected" : ""}`,
-                attr: {
-                    role: "option",
-                    tabindex: "0",
-                    "aria-selected": String(isSelected),
-                    "aria-label": `${file.name}, ${formatFileSize(file.stat.size)}, ${formatDate(file.stat.mtime)}`
-                }
-            });
-
-            const imgWrapper = item.createEl("div", { cls: "picbutler-image-wrapper" });
-
-            if (isImage) {
-                const img = imgWrapper.createEl("img", {
-                    attr: { loading: "lazy", alt: file.name }
-                });
-                img.src = this.app.vault.getResourcePath(file);
-            } else {
-                // Non-image file type icon
-                const iconWrapper = imgWrapper.createEl("div", { cls: "picbutler-file-icon" });
-                iconWrapper.style.display = "flex";
-                iconWrapper.style.alignItems = "center";
-                iconWrapper.style.justifyContent = "center";
-                iconWrapper.style.height = "100%";
-                iconWrapper.style.opacity = "0.5";
-                iconWrapper.innerHTML = getFileTypeIcon(file.extension);
-                const extLabel = iconWrapper.createEl("div", {
-                    text: file.extension.toUpperCase(),
-                    cls: "picbutler-ext-label"
-                });
-                extLabel.style.position = "absolute";
-                extLabel.style.bottom = "4px";
-                extLabel.style.fontSize = "10px";
-                extLabel.style.fontWeight = "bold";
-                extLabel.style.opacity = "0.7";
-                iconWrapper.style.position = "relative";
-                iconWrapper.style.flexDirection = "column";
+            if (existing) {
+                existing.files.push(file);
+                existing.latestMtime = Math.max(existing.latestMtime, file.stat.mtime);
+                existing.totalSize += file.stat.size;
+                continue;
             }
 
-            // Selection checkbox in select mode
-            if (this.selectionMode) {
-                const checkbox = item.createEl("div", {
-                    cls: `picbutler-checkbox${isSelected ? " is-checked" : ""}`,
-                    attr: { "aria-hidden": "true" }
-                });
-                checkbox.style.position = "absolute";
-                checkbox.style.top = "4px";
-                checkbox.style.left = "4px";
-                checkbox.style.width = "18px";
-                checkbox.style.height = "18px";
-                checkbox.style.borderRadius = "3px";
-                checkbox.style.border = "2px solid var(--text-muted)";
-                checkbox.style.backgroundColor = isSelected ? "var(--interactive-accent)" : "var(--background-primary)";
-                checkbox.style.zIndex = "2";
-                checkbox.style.cursor = "pointer";
-
-                if (isSelected) {
-                    checkbox.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`;
-                    checkbox.style.display = "flex";
-                    checkbox.style.alignItems = "center";
-                    checkbox.style.justifyContent = "center";
-                }
-            }
-
-            // Click handler — select mode toggles selection, normal mode shows context menu
-            item.addEventListener("click", (e) => {
-                if (this.selectionMode) {
-                    if (this.selectedFiles.has(file.path)) {
-                        this.selectedFiles.delete(file.path);
-                    } else {
-                        this.selectedFiles.add(file.path);
-                    }
-                    this.updateGrid(grid);
-                    const container = this.containerEl.children[1] as HTMLElement;
-                    if (container) this.updateSelectionBar(container, grid);
-                    return;
-                }
-
-                const menu = new Menu();
-                menu.addItem((menuItem) => {
-                    menuItem.setTitle("Copy Markdown Link")
-                        .setIcon("link")
-                        .onClick(() => {
-                            const link = this.app.fileManager.generateMarkdownLink(file, "");
-                            navigator.clipboard.writeText(link);
-                            new Notice("Link copied to clipboard");
-                        });
-                });
-                menu.addItem((menuItem) => {
-                    menuItem.setTitle("Delete")
-                        .setIcon("trash")
-                        .setWarning(true)
-                        .onClick(async () => {
-                            new ConfirmationModal(
-                                this.app,
-                                `Delete "${file.name}"? This will send it to ${this.plugin.settings.useSystemTrash ? "the system trash" : "Obsidian's .trash folder"}.`,
-                                async () => {
-                                    await this.app.vault.trash(file, this.plugin.settings.useSystemTrash);
-                                    new Notice(`Deleted ${file.name}`);
-                                }
-                            ).open();
-                        });
-                });
-                menu.showAtMouseEvent(e);
+            grouped.set(relativeDir, {
+                id: relativeDir,
+                label: relativeDir || "Root files",
+                files: [file],
+                latestMtime: file.stat.mtime,
+                totalSize: file.stat.size,
             });
-
-            // Keyboard accessibility — Enter/Space triggers click
-            item.addEventListener("keydown", (e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    item.click();
-                }
-            });
-
-            // Trash icon on hover (with confirmation)
-            if (!this.selectionMode) {
-                const deleteBtn = item.createEl("div", {
-                    cls: "picbutler-delete-icon",
-                    attr: { "aria-label": `Delete ${file.name}`, tabindex: "0", role: "button" }
-                });
-                deleteBtn.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-trash-2"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg>`;
-                deleteBtn.addEventListener("click", async (e) => {
-                    e.stopPropagation();
-                    new ConfirmationModal(
-                        this.app,
-                        `Delete "${file.name}"?`,
-                        async () => {
-                            await this.app.vault.trash(file, this.plugin.settings.useSystemTrash);
-                            new Notice(`Deleted ${file.name}`);
-                        }
-                    ).open();
-                });
-            }
-
-            // File name
-            const nameLabel = item.createEl("div", { cls: "picbutler-image-name", text: file.name });
-            nameLabel.title = file.path;
-
-            // File metadata line (U1)
-            const meta = item.createEl("div", { cls: "picbutler-image-meta" });
-            meta.style.fontSize = "10px";
-            meta.style.color = "var(--text-muted)";
-            meta.style.padding = "0 4px 4px";
-            meta.style.overflow = "hidden";
-            meta.style.textOverflow = "ellipsis";
-            meta.style.whiteSpace = "nowrap";
-            meta.setText(`${formatFileSize(file.stat.size)} - ${formatDate(file.stat.mtime)}`);
         }
+
+        return Array.from(grouped.values()).sort((a, b) => {
+            if (b.latestMtime !== a.latestMtime) {
+                return b.latestMtime - a.latestMtime;
+            }
+            return a.label.localeCompare(b.label);
+        });
+    }
+
+    private getRelativeGroupPath(file: TFile, imageBedPath: string): string {
+        const parentPath = file.parent?.path ?? imageBedPath;
+        if (parentPath === imageBedPath) {
+            return "";
+        }
+        return parentPath.slice(imageBedPath.length + 1);
+    }
+
+    private renderGroupCard(grid: HTMLElement, group: ImageBedGroup, isExpanded: boolean) {
+        if (group.files.length === 1) {
+            const singleFile = group.files[0];
+            if (!singleFile) {
+                return;
+            }
+            this.renderFileCard(grid, singleFile, grid, group.label);
+            return;
+        }
+
+        const card = grid.createEl("div", {
+            cls: `picbutler-group-card${isExpanded ? " is-expanded" : ""}`,
+            attr: {
+                role: "option",
+                tabindex: "0",
+                "aria-label": `${group.label}, ${group.files.length} files, updated ${formatDate(group.latestMtime)}`
+            }
+        });
+
+        const stack = card.createEl("div", { cls: "picbutler-group-stack" });
+        const previewFiles = group.files.slice(0, 3).reverse();
+        previewFiles.forEach((file, index) => {
+            const layer = stack.createEl("div", {
+                cls: `picbutler-group-stack-layer layer-${index + 1}`
+            });
+            this.renderPreviewContent(layer, file, group.label);
+        });
+
+        const badge = stack.createEl("div", {
+            cls: "picbutler-group-badge",
+            text: `${group.files.length}`
+        });
+        badge.title = `${group.files.length} files`;
+
+        const nameLabel = card.createEl("div", { cls: "picbutler-image-name", text: group.label });
+        nameLabel.title = group.label;
+
+        const meta = card.createEl("div", {
+            cls: "picbutler-image-meta",
+            text: `${group.files.length} files · ${formatFileSize(group.totalSize)} · ${formatDate(group.latestMtime)}`
+        });
+
+        card.addEventListener("click", () => {
+            this.activeGroupId = this.activeGroupId === group.id ? null : group.id;
+            this.updateGrid(grid);
+        });
+
+        card.addEventListener("keydown", (e) => {
+            if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                card.click();
+            }
+        });
+
+        if (!isExpanded) {
+            return;
+        }
+
+        for (const file of group.files) {
+            this.renderFileCard(grid, file, grid, group.label);
+        }
+    }
+
+    private renderFileCard(grid: HTMLElement, file: TFile, parentGrid: HTMLElement, sourceLabel?: string) {
+        const isImage = IMAGE_EXTENSIONS.has(file.extension.toLowerCase());
+        const isSelected = this.selectedFiles.has(file.path);
+
+        const item = grid.createEl("div", {
+            cls: `picbutler-image-item${isSelected ? " is-selected" : ""}`,
+            attr: {
+                role: "option",
+                tabindex: "0",
+                "aria-selected": String(isSelected),
+                "aria-label": `${file.name}, ${formatFileSize(file.stat.size)}, ${formatDate(file.stat.mtime)}`
+            }
+        });
+
+        const imgWrapper = item.createEl("div", { cls: "picbutler-image-wrapper" });
+        this.renderPreviewContent(imgWrapper, file, file.name);
+
+        if (this.selectionMode) {
+            const checkbox = item.createEl("div", {
+                cls: `picbutler-checkbox${isSelected ? " is-checked" : ""}`,
+                attr: { "aria-hidden": "true" }
+            });
+
+            if (isSelected) {
+                checkbox.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`;
+            }
+        }
+
+        item.addEventListener("click", (e) => {
+            if (this.selectionMode) {
+                if (this.selectedFiles.has(file.path)) {
+                    this.selectedFiles.delete(file.path);
+                } else {
+                    this.selectedFiles.add(file.path);
+                }
+                this.updateGrid(parentGrid);
+                const container = this.containerEl.children[1] as HTMLElement;
+                if (container) this.updateSelectionBar(container, parentGrid);
+                return;
+            }
+
+            const menu = new Menu();
+            menu.addItem((menuItem) => {
+                menuItem.setTitle("Copy Markdown Link")
+                    .setIcon("link")
+                    .onClick(() => {
+                        const link = this.app.fileManager.generateMarkdownLink(file, "");
+                        navigator.clipboard.writeText(link);
+                        new Notice("Link copied to clipboard");
+                    });
+            });
+            menu.addItem((menuItem) => {
+                menuItem.setTitle("Delete")
+                    .setIcon("trash")
+                    .setWarning(true)
+                    .onClick(async () => {
+                        new ConfirmationModal(
+                            this.app,
+                            `Delete "${file.name}"? This will send it to ${this.plugin.settings.useSystemTrash ? "the system trash" : "Obsidian's .trash folder"}.`,
+                            async () => {
+                                await this.app.vault.trash(file, this.plugin.settings.useSystemTrash);
+                                new Notice(`Deleted ${file.name}`);
+                            }
+                        ).open();
+                    });
+            });
+            menu.showAtMouseEvent(e);
+        });
+
+        item.addEventListener("keydown", (e) => {
+            if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                item.click();
+            }
+        });
+
+        if (!this.selectionMode) {
+            const deleteBtn = item.createEl("div", {
+                cls: "picbutler-delete-icon",
+                attr: { "aria-label": `Delete ${file.name}`, tabindex: "0", role: "button" }
+            });
+            deleteBtn.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-trash-2"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg>`;
+            deleteBtn.addEventListener("click", async (e) => {
+                e.stopPropagation();
+                new ConfirmationModal(
+                    this.app,
+                    `Delete "${file.name}"?`,
+                    async () => {
+                        await this.app.vault.trash(file, this.plugin.settings.useSystemTrash);
+                        new Notice(`Deleted ${file.name}`);
+                    }
+                ).open();
+            });
+        }
+
+        const nameLabel = item.createEl("div", { cls: "picbutler-image-name", text: file.name });
+        nameLabel.title = file.path;
+
+        const meta = item.createEl("div", {
+            cls: "picbutler-image-meta",
+            text: sourceLabel ? `${formatFileSize(file.stat.size)} · ${formatDate(file.stat.mtime)} · ${sourceLabel}` : `${formatFileSize(file.stat.size)} · ${formatDate(file.stat.mtime)}`
+        });
+        meta.title = file.path;
+    }
+
+    private renderPreviewContent(container: HTMLElement, file: TFile, alt: string) {
+        const isImage = IMAGE_EXTENSIONS.has(file.extension.toLowerCase());
+
+        if (isImage) {
+            const img = container.createEl("img", {
+                attr: { loading: "lazy", alt }
+            });
+            img.src = this.app.vault.getResourcePath(file);
+            return;
+        }
+
+        const iconWrapper = container.createEl("div", { cls: "picbutler-file-icon" });
+        iconWrapper.innerHTML = getFileTypeIcon(file.extension);
+        iconWrapper.createEl("div", {
+            text: file.extension.toUpperCase(),
+            cls: "picbutler-ext-label"
+        });
     }
 
     private collectFiles(folder: TFolder, files: TFile[]) {
