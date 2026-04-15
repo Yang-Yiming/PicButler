@@ -118,7 +118,15 @@ export const mockPlugin = {
         allowedExtensions: ["png", "jpg", "jpeg"],
         autoProcessPasted: true,
         excludePatterns: [],
+        routeRulesText: "",
     },
     allowedExtensionsSet: new Set(["png", "jpg", "jpeg"]),
+    routeRules: [],
+    managedImageBedPaths: ["PicButler"],
+    resolveRouteForFile: vi.fn((file) => ({
+        type: "route",
+        imageBedPath: "PicButler",
+        source: "default",
+    })),
     saveSettings: vi.fn(),
 };

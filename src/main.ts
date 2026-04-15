@@ -3,6 +3,13 @@ import { PreviewModal } from "./ui/preview-modal";
 import { DEFAULT_SETTINGS, PicButlerSettings, PicButlerSettingTab } from "./settings";
 import { Logger } from "./utils/logger";
 import { FileOrganizer } from "./utils/organizer";
+import {
+	getManagedImageBedPaths,
+	ImageRouteRule,
+	isManagedImageBedPath,
+	parseRouteRules,
+	resolveRouteDecision,
+} from "./utils/routing";
 import { validateImageBedPath, validateNamingRule } from "./utils/validation";
 
 export const VIEW_TYPE_IMAGE_BED = "picbutler-image-bed-view";
@@ -11,6 +18,8 @@ export default class PicButlerPlugin extends Plugin {
 	settings!: PicButlerSettings;
 	organizer!: FileOrganizer;
 	allowedExtensionsSet = new Set<string>();
+	routeRules: ImageRouteRule[] = [];
+	managedImageBedPaths: string[] = [];
 	ribbonIconEl: HTMLElement | null = null;
 	private guiRegistered = false;
 	private isActive = false;
@@ -240,7 +249,7 @@ export default class PicButlerPlugin extends Plugin {
 				if (!(file instanceof TFile) || !this.organizer.isAllowed(file)) {
 					return;
 				}
-				if (file.path.startsWith(this.settings.imageBedPath)) {
+				if (isManagedImageBedPath(file.path, this.managedImageBedPaths)) {
 					return;
 				}
 
@@ -273,11 +282,13 @@ export default class PicButlerPlugin extends Plugin {
 		this.settings = Object.assign({}, DEFAULT_SETTINGS, settingsData);
 		this.settings.imageBedPath = validateImageBedPath(this.settings.imageBedPath);
 		this.settings.namingRule = validateNamingRule(this.settings.namingRule);
+		this.updateRoutingState();
 		Logger.setLogLevel(this.settings.logLevel);
 	}
 
 	async saveSettings(): Promise<void> {
 		this.updateExtensionsSet();
+		this.updateRoutingState();
 		await this.saveData(this.settings);
 		Logger.setLogLevel(this.settings.logLevel);
 
@@ -345,6 +356,18 @@ export default class PicButlerPlugin extends Plugin {
 		this.allowedExtensionsSet = new Set(this.settings.allowedExtensions.map((ext) => ext.toLowerCase()));
 	}
 
+	resolveRouteForFile(file: TFile, activeNote?: TFile | null) {
+		return resolveRouteDecision(
+			{
+				file,
+				activeNotePath: activeNote?.path,
+			},
+			this.settings,
+			this.routeRules,
+			this.managedImageBedPaths
+		);
+	}
+
 	private async processPendingPastes(): Promise<void> {
 		if (!this.isActive) {
 			return;
@@ -392,6 +415,16 @@ export default class PicButlerPlugin extends Plugin {
 
 		for (const file of mediaFiles) {
 			await this.organizer.organizeFile(file);
+		}
+	}
+
+	private updateRoutingState(): void {
+		const parsedRules = parseRouteRules(this.settings.routeRulesText);
+		this.routeRules = parsedRules.rules;
+		this.managedImageBedPaths = getManagedImageBedPaths(this.settings, this.routeRules);
+
+		for (const error of parsedRules.errors) {
+			Logger.warn(`Invalid routing rule: ${error}`);
 		}
 	}
 }

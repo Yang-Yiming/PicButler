@@ -54,24 +54,18 @@ export class FileOrganizer {
 			return null;
 		}
 
-		if (
-			this.plugin.settings.excludePatterns.length > 0 &&
-			matchesAnyPattern(file.path, this.plugin.settings.excludePatterns)
-		) {
-			Logger.debug(`File ${file.path} matches an exclude pattern. Skipping organization.`);
-			return null;
-		}
-
 		if (!this.app.vault.getAbstractFileByPath(file.path)) {
 			Logger.warn(`File ${file.path} no longer exists.`);
 			return null;
 		}
 
-		const imageBedPath = normalizePath(this.plugin.settings.imageBedPath);
-		if (file.path.startsWith(`${imageBedPath}/`)) {
+		const routeDecision = this.plugin.resolveRouteForFile(file, activeNote);
+		if (routeDecision.type !== "route") {
+			Logger.debug(`File ${file.path} was skipped by routing.`, routeDecision);
 			return null;
 		}
 
+		const imageBedPath = normalizePath(routeDecision.imageBedPath);
 		const oldName = file.name;
 		const oldPath = file.path;
 		const newName = generateNewName(file, this.plugin.settings.namingRule, activeNote);
@@ -554,7 +548,7 @@ export class FileOrganizer {
 	private collectFiles(folder: TFolder, files: TFile[]): void {
 		for (const child of folder.children) {
 			if (child instanceof TFile) {
-				if (this.isAllowed(child)) {
+				if (this.isAllowed(child) && !matchesAnyPattern(child.path, this.plugin.settings.excludePatterns)) {
 					files.push(child);
 				}
 				continue;

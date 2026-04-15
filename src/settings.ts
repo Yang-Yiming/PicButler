@@ -14,6 +14,7 @@ export interface PicButlerSettings {
 	safetyBufferMinutes: number;
 	useSystemTrash: boolean;
 	excludePatterns: string[];
+	routeRulesText: string;
 }
 
 export const DEFAULT_SETTINGS: PicButlerSettings = {
@@ -26,6 +27,7 @@ export const DEFAULT_SETTINGS: PicButlerSettings = {
 	safetyBufferMinutes: 1,
 	useSystemTrash: false,
 	excludePatterns: [],
+	routeRulesText: "",
 };
 
 export class PicButlerSettingTab extends PluginSettingTab {
@@ -111,8 +113,8 @@ export class PicButlerSettingTab extends PluginSettingTab {
 			);
 
 		new Setting(containerEl)
-			.setName("Exclude patterns")
-			.setDesc("Use comma-separated glob patterns for files to exclude, for example archive/** or templates/**.")
+			.setName("Protected file patterns")
+			.setDesc("Use comma-separated glob patterns for files that PicButler should never move, reorganize, or delete.")
 			.addText((text) =>
 				text
 					.setPlaceholder("For example: archive/**, templates/**")
@@ -122,6 +124,26 @@ export class PicButlerSettingTab extends PluginSettingTab {
 							.split(",")
 							.map((segment) => segment.trim())
 							.filter((segment) => segment.length > 0);
+						await this.plugin.saveSettings();
+					})
+			);
+
+		new Setting(containerEl)
+			.setName("Routing rules")
+			.setDesc(
+				[
+					"Use one rule per line. Supported matchers: note:<glob>, path:<glob>, name:<regex>.",
+					"Targets can be an image bed path or 'ignore'. Example: note:Papers/** -> Papers/_assets",
+				].join(" ")
+			)
+			.addTextArea((text) =>
+				text
+					.setPlaceholder(
+						["note:Papers/** -> Papers/_assets", "name:^paper-.* -> Papers/_assets", "path:Templates/** -> ignore"].join("\n")
+					)
+					.setValue(this.plugin.settings.routeRulesText)
+					.onChange(async (value) => {
+						this.plugin.settings.routeRulesText = value;
 						await this.plugin.saveSettings();
 					})
 			);
