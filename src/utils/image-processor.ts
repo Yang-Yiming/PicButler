@@ -1,6 +1,6 @@
 import { TFile, moment } from "obsidian";
 
-export const LINK_REGEX = /(?:src|href|data-src)\s*=\s*(?:["']([^"'>]*?)["']|([^"'\s>]+))|!?\[\[([^\]\|#^]+)(?:[\|#^][^\]]*)?\]\]|!?\[[^\]]*\]\(([^)]+)\)/gi;
+export const LINK_REGEX = /(?:src|href|data-src)\s*=\s*(?:["']([^"'>]*?)["']|([^"'\s>]+))|!?\[\[([^\]|#^]+)(?:[|#^][^\]]*)?\]\]|!?\[[^\]]*\]\(([^)]+)\)/gi;
 
 /**
  * Strips markdown code blocks and inline code from text.
@@ -30,7 +30,7 @@ export function getAllLinksInText(content: string): string[] {
             if (cleanPath) {
                 try {
                     links.push(decodeURIComponent(cleanPath));
-                } catch (e) {
+                } catch {
                     // If decoding fails, use the raw path
                     links.push(cleanPath);
                 }
@@ -84,9 +84,6 @@ export function getUpdatedContent(
     generateMarkdownLink: (file: TFile, sourcePath: string, subpath?: string, alias?: string) => string,
     oldPath?: string,
 ): string {
-    const encodedOldName = encodeURIComponent(oldName).replace(/\(/g, "%28").replace(/\)/g, "%29");
-    const encodedOldNameStandard = encodeURIComponent(oldName);
-    const oldNameNoExt = oldName.substring(0, oldName.lastIndexOf('.'));
     const newPath = newFile.path;
     const encodedNewPath = newPath.split('/').map(p => encodeURIComponent(p).replace(/\(/g, "%28").replace(/\)/g, "%29")).join('/');
     
@@ -137,7 +134,7 @@ export function getUpdatedContent(
     });
 
     // 3. Markdown links
-    newContent = newContent.replace(/(\]\()([^\)]*)(\))/g, (match, p1: string, target: string, p3: string) => {
+    newContent = newContent.replace(/(\]\()([^)]*)(\))/g, (match, p1: string, target: string, p3: string) => {
         if (!shouldReplace(target)) return match;
         const useEncoded = target.includes("%") || target !== decodeURIComponent(target);
         const replacementPath = useEncoded ? encodedNewPath : newMdPath;
@@ -220,7 +217,7 @@ export function getBatchUpdatedContent(
     });
 
     // 3. Markdown links — single pass
-    newContent = newContent.replace(/(\]\()([^\)]*)(\))/g, (match, p1: string, target: string, p3: string) => {
+    newContent = newContent.replace(/(\]\()([^)]*)(\))/g, (match, p1: string, target: string, p3: string) => {
         const entry = findReplacement(target);
         if (!entry) return match;
         const useEncoded = target.includes("%") || target !== decodeURIComponent(target);

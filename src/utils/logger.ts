@@ -12,37 +12,38 @@ export enum LogLevel {
 
 export class Logger {
 	private static logLevel: LogLevel = LogLevel.INFO;
+	private static readonly PREFIX = "[PicButler]";
 
 	static setLogLevel(level: LogLevel): void {
 		this.logLevel = level;
 	}
 
-	static debug(message: string, ...args: any[]): void {
+	static debug(message: string, ...args: unknown[]): void {
 		if (this.logLevel <= LogLevel.DEBUG) {
-			console.debug(`[PicButler] ${message}`, ...args);
+			console.debug(this.PREFIX, message, ...args);
 		}
 	}
 
-	static info(message: string, ...args: any[]): void {
+	static info(message: string, ...args: unknown[]): void {
 		if (this.logLevel <= LogLevel.INFO) {
-			console.info(`[PicButler] ${message}`, ...args);
+			console.debug(this.PREFIX, message, ...args);
 		}
 	}
 
-	static warn(message: string, ...args: any[]): void {
+	static warn(message: string, ...args: unknown[]): void {
 		if (this.logLevel <= LogLevel.WARN) {
-			console.warn(`[PicButler] ${message}`, ...args);
+			console.warn(this.PREFIX, message, ...args);
 		}
 	}
 
-	static error(message: string, error?: Error | unknown, ...args: any[]): void {
+	static error(message: string, error?: unknown, ...args: unknown[]): void {
 		if (this.logLevel <= LogLevel.ERROR) {
 			if (error instanceof Error) {
-				console.error(`[PicButler] ${message}`, error.message, error.stack, ...args);
+				console.error(this.PREFIX, message, error.message, error.stack, ...args);
 			} else if (error) {
-				console.error(`[PicButler] ${message}`, error, ...args);
+				console.error(this.PREFIX, message, error, ...args);
 			} else {
-				console.error(`[PicButler] ${message}`, ...args);
+				console.error(this.PREFIX, message, ...args);
 			}
 		}
 	}

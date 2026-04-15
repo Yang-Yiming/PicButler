@@ -35,23 +35,11 @@ export class PreviewModal extends Modal {
         });
 
         const listContainer = contentEl.createEl("div", { cls: "picbutler-preview-list" });
-        listContainer.style.maxHeight = "400px";
-        listContainer.style.overflowY = "auto";
-        listContainer.style.border = "1px solid var(--background-modifier-border)";
-        listContainer.style.borderRadius = "4px";
-        listContainer.style.padding = "8px";
-        listContainer.style.marginBottom = "16px";
 
-        const list = listContainer.createEl("ul");
-        list.style.listStyle = "none";
-        list.style.padding = "0";
-        list.style.margin = "0";
+        const list = listContainer.createEl("ul", { cls: "picbutler-preview-items" });
 
         for (const item of this.items) {
-            const li = list.createEl("li");
-            li.style.padding = "4px 0";
-            li.style.borderBottom = "1px solid var(--background-modifier-border)";
-            li.style.fontSize = "var(--font-ui-smaller)";
+            const li = list.createEl("li", { cls: "picbutler-preview-item" });
             li.setText(item.label);
         }
 
@@ -61,20 +49,24 @@ export class PreviewModal extends Modal {
             text: `Apply (${this.items.length} files)`,
             cls: "mod-cta"
         });
-        applyButton.addEventListener("click", async () => {
-            applyButton.disabled = true;
-            applyButton.setText("Processing...");
-            try {
-                await this.onApply();
-            } finally {
-                this.close();
-            }
+        applyButton.addEventListener("click", () => {
+            void this.applyChanges(applyButton);
         });
 
         const cancelButton = buttonContainer.createEl("button", { text: "Cancel" });
         cancelButton.addEventListener("click", () => {
             this.close();
         });
+    }
+
+    private async applyChanges(applyButton: HTMLButtonElement): Promise<void> {
+        applyButton.disabled = true;
+        applyButton.setText("Processing...");
+        try {
+            await this.onApply();
+        } finally {
+            this.close();
+        }
     }
 
     onClose() {

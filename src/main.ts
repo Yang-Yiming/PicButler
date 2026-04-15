@@ -1,29 +1,32 @@
-import { Plugin, TFile, Notice, MarkdownView, WorkspaceLeaf } from 'obsidian';
+import { MarkdownView, Notice, Plugin, TFile, WorkspaceLeaf } from "obsidian";
+import { PreviewModal } from "./ui/preview-modal";
 import { DEFAULT_SETTINGS, PicButlerSettings, PicButlerSettingTab } from "./settings";
+import { Logger } from "./utils/logger";
 import { FileOrganizer } from "./utils/organizer";
 import { validateImageBedPath, validateNamingRule } from "./utils/validation";
-import { Logger } from "./utils/logger";
-import { PreviewModal } from "./ui/preview-modal";
 
 export const VIEW_TYPE_IMAGE_BED = "picbutler-image-bed-view";
 
 export default class PicButlerPlugin extends Plugin {
-	settings: PicButlerSettings;
-	organizer: FileOrganizer;
-	allowedExtensionsSet: Set<string>;
+	settings!: PicButlerSettings;
+	organizer!: FileOrganizer;
+	allowedExtensionsSet = new Set<string>();
 	ribbonIconEl: HTMLElement | null = null;
 	private guiRegistered = false;
 	private isActive = false;
 	private pendingPasteFiles: TFile[] = [];
 	private pasteDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 
-	async onload() {
+	private static isSettingsData(value: unknown): value is Partial<PicButlerSettings> {
+		return typeof value === "object" && value !== null;
+	}
+
+	async onload(): Promise<void> {
 		await this.loadSettings();
 		this.updateExtensionsSet();
 		this.organizer = new FileOrganizer(this.app, this);
 		this.isActive = true;
 
-		// This adds a settings tab so the user can configure various aspects of the plugin
 		this.addSettingTab(new PicButlerSettingTab(this.app, this));
 
 		if (this.settings.enableGui) {
@@ -31,49 +34,51 @@ export default class PicButlerPlugin extends Plugin {
 		}
 
 		this.addCommand({
-			id: 'open-image-bed',
-			name: 'Open image bed',
-			checkCallback: (checking: boolean) => {
-				if (this.settings.enableGui) {
-					if (!checking) {
-						this.activateView();
-					}
-					return true;
+			id: "open-image-bed",
+			name: "Open image bed",
+			checkCallback: (checking) => {
+				if (!this.settings.enableGui) {
+					return false;
 				}
-				return false;
-			}
+				if (!checking) {
+					void this.activateView();
+				}
+				return true;
+			},
 		});
 
 		this.refreshRibbonIcon();
 
 		this.addCommand({
-			id: 'organize-active-file',
-			name: 'Organize active file',
-			checkCallback: (checking: boolean) => {
+			id: "organize-active-file",
+			name: "Organize active file",
+			checkCallback: (checking) => {
 				const activeFile = this.app.workspace.getActiveFile();
-				if (activeFile && this.organizer.isAllowed(activeFile)) {
-					if (!checking) {
-						const activeView = this.app.workspace.getActiveViewOfType(MarkdownView);
-						this.organizer.organizeFile(activeFile, undefined, activeView?.editor);
-					}
-					return true;
+				if (!activeFile || !this.organizer.isAllowed(activeFile)) {
+					return false;
 				}
-				return false;
-			}
+				if (!checking) {
+					const activeView = this.app.workspace.getActiveViewOfType(MarkdownView);
+					void this.organizer.organizeFile(activeFile, undefined, activeView?.editor);
+				}
+				return true;
+			},
 		});
 
 		this.addCommand({
-			id: 'organize-all-attachments-in-note',
-			name: 'Organize all attachments in current note',
+			id: "organize-all-attachments-in-note",
+			name: "Organize all attachments in current note",
 			callback: async () => {
 				const activeView = this.app.workspace.getActiveViewOfType(MarkdownView);
-				if (!activeView) {
-					new Notice("No active markdown note found.");
+					if (!activeView) {
+						new Notice("No active note found.");
 					return;
 				}
 
 				const activeFile = activeView.file;
-				if (!activeFile) return;
+				if (!activeFile) {
+					return;
+				}
 
 				const editor = activeView.editor;
 				const content = editor.getValue();
@@ -85,196 +90,175 @@ export default class PicButlerPlugin extends Plugin {
 				}
 
 				await this.organizer.organizeFiles(Array.from(filesToProcess), activeFile, editor);
-			}
+			},
 		});
 
 		this.addCommand({
-			id: 'clear-unused-files',
-			name: 'Clear unused files in image bed',
+			id: "clear-unused-files",
+			name: "Clear unused files in image bed",
 			callback: async () => {
 				const result = await this.organizer.clearUnusedFiles(true);
-				if (!result || result.filesToDelete.length === 0) return;
+				if (!result || result.filesToDelete.length === 0) {
+					return;
+				}
 
 				new PreviewModal(
 					this.app,
-					"Clear Unused Files",
-					result.filesToDelete.map(f => ({ label: f.path, file: f })),
+					"Clear unused files",
+					result.filesToDelete.map((file) => ({ label: file.path, file })),
 					async () => {
 						await this.organizer.clearUnusedFiles();
 					}
 				).open();
-			}
+			},
 		});
 
 		this.addCommand({
-			id: 'preview-clear-unused-files',
-			name: 'Preview clearing unused files (dry-run)',
+			id: "preview-clear-unused-files",
+			name: "Preview clearing unused files (dry-run)",
 			callback: async () => {
 				const result = await this.organizer.clearUnusedFiles(true);
-				if (!result || result.filesToDelete.length === 0) return;
+				if (!result || result.filesToDelete.length === 0) {
+					return;
+				}
 
 				new PreviewModal(
 					this.app,
-					"Preview: Unused Files",
-					result.filesToDelete.map(f => ({ label: f.path, file: f })),
+					"Preview unused files",
+					result.filesToDelete.map((file) => ({ label: file.path, file })),
 					async () => {
 						await this.organizer.clearUnusedFiles();
 					}
 				).open();
-			}
+			},
 		});
 
 		this.addCommand({
-			id: 'reorganize-all-files',
-			name: 'Reorganize all files in image bed',
+			id: "reorganize-all-files",
+			name: "Reorganize all files in image bed",
 			callback: async () => {
 				const result = await this.organizer.reorganizeAllFiles(true);
-				if (!result || result.filesToMove.length === 0) return;
+				if (!result || result.filesToMove.length === 0) {
+					return;
+				}
 
 				new PreviewModal(
 					this.app,
-					"Reorganize Files",
-					result.filesToMove.map(item => ({
+					"Reorganize files",
+					result.filesToMove.map((item) => ({
 						label: `${item.oldPath} → ${item.newPath}`,
-						file: item.file
+						file: item.file,
 					})),
 					async () => {
 						await this.organizer.reorganizeAllFiles();
 					}
 				).open();
-			}
+			},
 		});
 
 		this.addCommand({
-			id: 'preview-reorganize-all-files',
-			name: 'Preview reorganizing all files (dry-run)',
+			id: "preview-reorganize-all-files",
+			name: "Preview reorganizing all files (dry-run)",
 			callback: async () => {
 				const result = await this.organizer.reorganizeAllFiles(true);
-				if (!result || result.filesToMove.length === 0) return;
+				if (!result || result.filesToMove.length === 0) {
+					return;
+				}
 
 				new PreviewModal(
 					this.app,
-					"Preview: Reorganization",
-					result.filesToMove.map(item => ({
+					"Preview reorganization",
+					result.filesToMove.map((item) => ({
 						label: `${item.oldPath} → ${item.newPath}`,
-						file: item.file
+						file: item.file,
 					})),
 					async () => {
 						await this.organizer.reorganizeAllFiles();
 					}
 				).open();
-			}
+			},
 		});
 
 		this.addCommand({
-			id: 'show-statistics',
-			name: 'Show image bed statistics',
+			id: "show-statistics",
+			name: "Show image bed statistics",
 			callback: async () => {
 				await this.organizer.showStatistics();
-			}
+			},
 		});
 
 		this.addCommand({
-			id: 'find-duplicates',
-			name: 'Find duplicate files in image bed',
+			id: "find-duplicates",
+			name: "Find duplicate files in image bed",
 			callback: async () => {
 				await this.organizer.findDuplicates();
-			}
+			},
 		});
 
 		this.registerEvent(
 			this.app.workspace.on("file-menu", (menu, file) => {
-				if (file instanceof TFile && this.organizer.isAllowed(file)) {
-					menu.addItem((item) => {
-						item.setTitle("PicButler: Organize")
-							.setIcon("image-plus")
-							.onClick(async () => {
-								const activeView = this.app.workspace.getActiveViewOfType(MarkdownView);
-								await this.organizer.organizeFile(file, activeView?.file, activeView?.editor);
-							});
-					});
+				if (!(file instanceof TFile) || !this.organizer.isAllowed(file)) {
+					return;
 				}
+
+					menu.addItem((item) => {
+						item.setTitle("Organize file")
+						.setIcon("image-plus")
+						.onClick(() => {
+							const activeView = this.app.workspace.getActiveViewOfType(MarkdownView);
+							void this.organizer.organizeFile(file, activeView?.file, activeView?.editor);
+						});
+				});
 			})
 		);
 
 		this.registerEvent(
 			this.app.workspace.on("files-menu", (menu, files) => {
-				const mediaFiles = files.filter(f => f instanceof TFile && this.organizer.isAllowed(f)) as TFile[];
-				if (mediaFiles.length > 0) {
-					menu.addItem((item) => {
-						item.setTitle(`PicButler: Organize ${mediaFiles.length} files`)
-							.setIcon("image-plus")
-							.onClick(async () => {
-								const activeView = this.app.workspace.getActiveViewOfType(MarkdownView);
-								if (activeView && activeView.file) {
-									await this.organizer.organizeFiles(mediaFiles, activeView.file, activeView.editor);
-								} else {
-									for (const file of mediaFiles) {
-										await this.organizer.organizeFile(file);
-									}
-								}
-							});
-					});
+				const mediaFiles = files.filter(
+					(file): file is TFile => file instanceof TFile && this.organizer.isAllowed(file)
+				);
+
+				if (mediaFiles.length === 0) {
+					return;
 				}
+
+					menu.addItem((item) => {
+						item.setTitle(`Organize ${mediaFiles.length} files with PicButler`)
+						.setIcon("image-plus")
+						.onClick(() => {
+							void this.organizeFilesFromMenu(mediaFiles);
+						});
+				});
 			})
 		);
 
 		this.registerEvent(
-			this.app.vault.on("create", async (file) => {
-				if (!this.settings.autoProcessPasted) return;
-				if (file instanceof TFile && this.organizer.isAllowed(file)) {
-					// Skip if already in image bed
-					if (file.path.startsWith(this.settings.imageBedPath)) return;
-
-					// Queue file for batch processing
-					this.pendingPasteFiles.push(file);
-
-					// Reset debounce timer — waits for rapid pastes to finish
-					if (this.pasteDebounceTimer) {
-						clearTimeout(this.pasteDebounceTimer);
-					}
-
-					this.pasteDebounceTimer = setTimeout(() => {
-						this.pasteDebounceTimer = null;
-						this.processPendingPastes();
-					}, 600);
+			this.app.vault.on("create", (file) => {
+				if (!this.settings.autoProcessPasted) {
+					return;
 				}
+				if (!(file instanceof TFile) || !this.organizer.isAllowed(file)) {
+					return;
+				}
+				if (file.path.startsWith(this.settings.imageBedPath)) {
+					return;
+				}
+
+				this.pendingPasteFiles.push(file);
+
+				if (this.pasteDebounceTimer) {
+					clearTimeout(this.pasteDebounceTimer);
+				}
+
+				this.pasteDebounceTimer = setTimeout(() => {
+					this.pasteDebounceTimer = null;
+					void this.processPendingPastes();
+				}, 600);
 			})
 		);
 	}
 
-	private async processPendingPastes(): Promise<void> {
-		if (!this.isActive) return;
-
-		const files = this.pendingPasteFiles.splice(0);
-		if (files.length === 0) return;
-
-		const activeView = this.app.workspace.getActiveViewOfType(MarkdownView);
-		if (!activeView || !activeView.file) return;
-
-		const editor = activeView.editor;
-		const content = editor.getValue();
-
-		// Filter to files actually referenced in the editor
-		const links = this.organizer.getAttachmentsInNote(activeView.file, content);
-		const linkedFiles = files.filter(f =>
-			this.app.vault.getAbstractFileByPath(f.path) &&
-			Array.from(links).some(l => l.path === f.path)
-		);
-
-		if (linkedFiles.length === 0) return;
-
-		if (linkedFiles.length === 1) {
-			const file = linkedFiles[0];
-			if (file) {
-				await this.organizer.organizeFile(file, activeView.file, editor);
-			}
-		} else {
-			await this.organizer.organizeFiles(linkedFiles, activeView.file, editor);
-		}
-	}
-
-	onunload() {
+	onunload(): void {
 		this.isActive = false;
 		if (this.pasteDebounceTimer) {
 			clearTimeout(this.pasteDebounceTimer);
@@ -283,23 +267,18 @@ export default class PicButlerPlugin extends Plugin {
 		this.pendingPasteFiles = [];
 	}
 
-	async loadSettings() {
-		const loadedData = await this.loadData();
-		this.settings = Object.assign({}, DEFAULT_SETTINGS, loadedData);
-
-		// Validate settings to prevent path traversal attacks
+	async loadSettings(): Promise<void> {
+		const loadedData: unknown = await this.loadData();
+			const settingsData: Partial<PicButlerSettings> = PicButlerPlugin.isSettingsData(loadedData) ? loadedData : {};
+		this.settings = Object.assign({}, DEFAULT_SETTINGS, settingsData);
 		this.settings.imageBedPath = validateImageBedPath(this.settings.imageBedPath);
 		this.settings.namingRule = validateNamingRule(this.settings.namingRule);
-
-		// Initialize logger with settings
 		Logger.setLogLevel(this.settings.logLevel);
 	}
 
-	async saveSettings() {
+	async saveSettings(): Promise<void> {
 		this.updateExtensionsSet();
 		await this.saveData(this.settings);
-
-		// Update logger when settings change
 		Logger.setLogLevel(this.settings.logLevel);
 
 		if (this.settings.enableGui) {
@@ -308,47 +287,44 @@ export default class PicButlerPlugin extends Plugin {
 		this.refreshRibbonIcon();
 	}
 
-	async initGui() {
-		if (this.guiRegistered) return;
+	async initGui(): Promise<void> {
+		if (this.guiRegistered) {
+			return;
+		}
 		const { ImageBedView } = await import("./ui/image-bed-view");
-		this.registerView(
-			VIEW_TYPE_IMAGE_BED,
-			(leaf) => new ImageBedView(leaf, this)
-		);
+		this.registerView(VIEW_TYPE_IMAGE_BED, (leaf) => new ImageBedView(leaf, this));
 		this.guiRegistered = true;
 	}
 
-	refreshRibbonIcon() {
+	refreshRibbonIcon(): void {
 		if (this.settings.enableGui) {
 			if (!this.ribbonIconEl) {
-				this.ribbonIconEl = this.addRibbonIcon("image-plus", "PicButler Image Bed", () => {
-					this.activateView();
+				this.ribbonIconEl = this.addRibbonIcon("image-plus", "Open image bed", () => {
+					void this.activateView();
 				});
 			}
-		} else {
-			if (this.ribbonIconEl) {
-				this.ribbonIconEl.remove();
-				this.ribbonIconEl = null;
-			}
-		}
-	}
-
-	async activateView() {
-		if (this.settings.enableGui) {
-			await this.initGui();
-		} else {
 			return;
 		}
 
-		const { workspace } = this.app;
+		if (this.ribbonIconEl) {
+			this.ribbonIconEl.remove();
+			this.ribbonIconEl = null;
+		}
+	}
 
+	async activateView(): Promise<void> {
+		if (!this.settings.enableGui) {
+			return;
+		}
+
+		await this.initGui();
+		const { workspace } = this.app;
 		let leaf: WorkspaceLeaf | null = null;
 		const leaves = workspace.getLeavesOfType(VIEW_TYPE_IMAGE_BED);
 
 		if (leaves.length > 0) {
 			const existingLeaf = leaves[0];
 			if (existingLeaf) {
-				// If it's in the sidebar, detach it so we can open it in the main area
 				if (existingLeaf.getRoot() !== workspace.rootSplit) {
 					existingLeaf.detach();
 				} else {
@@ -362,12 +338,60 @@ export default class PicButlerPlugin extends Plugin {
 			await leaf.setViewState({ type: VIEW_TYPE_IMAGE_BED, active: true });
 		}
 
-		if (leaf) {
-			workspace.revealLeaf(leaf);
-		}
+		void workspace.revealLeaf(leaf);
 	}
 
-	updateExtensionsSet() {
-		this.allowedExtensionsSet = new Set(this.settings.allowedExtensions.map(ext => ext.toLowerCase()));
+	updateExtensionsSet(): void {
+		this.allowedExtensionsSet = new Set(this.settings.allowedExtensions.map((ext) => ext.toLowerCase()));
+	}
+
+	private async processPendingPastes(): Promise<void> {
+		if (!this.isActive) {
+			return;
+		}
+
+		const files = this.pendingPasteFiles.splice(0);
+		if (files.length === 0) {
+			return;
+		}
+
+		const activeView = this.app.workspace.getActiveViewOfType(MarkdownView);
+		if (!activeView || !activeView.file) {
+			return;
+		}
+
+		const editor = activeView.editor;
+		const content = editor.getValue();
+		const links = this.organizer.getAttachmentsInNote(activeView.file, content);
+		const linkedFiles = files.filter((file) => {
+			const existingFile = this.app.vault.getAbstractFileByPath(file.path);
+			return existingFile instanceof TFile && Array.from(links).some((link) => link.path === file.path);
+		});
+
+		if (linkedFiles.length === 0) {
+			return;
+		}
+
+		if (linkedFiles.length === 1) {
+			const file = linkedFiles[0];
+			if (file) {
+				await this.organizer.organizeFile(file, activeView.file, editor);
+			}
+			return;
+		}
+
+		await this.organizer.organizeFiles(linkedFiles, activeView.file, editor);
+	}
+
+	private async organizeFilesFromMenu(mediaFiles: TFile[]): Promise<void> {
+		const activeView = this.app.workspace.getActiveViewOfType(MarkdownView);
+		if (activeView?.file) {
+			await this.organizer.organizeFiles(mediaFiles, activeView.file, activeView.editor);
+			return;
+		}
+
+		for (const file of mediaFiles) {
+			await this.organizer.organizeFile(file);
+		}
 	}
 }

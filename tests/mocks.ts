@@ -97,6 +97,7 @@ export const mockApp = {
     },
     fileManager: {
         renameFile: vi.fn(),
+        trashFile: vi.fn(),
         generateMarkdownLink: vi.fn((file, notePath) => `[[${file.name}]]`),
     },
     metadataCache: {

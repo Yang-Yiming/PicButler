@@ -11,7 +11,9 @@ export class FolderSuggest extends AbstractInputSuggest<TFolder> {
 
     private getFolders(): TFolder[] {
         if (!this.cachedFolders) {
-            this.cachedFolders = this.app.vault.getAllLoadedFiles().filter(f => f instanceof TFolder) as TFolder[];
+            this.cachedFolders = this.app.vault.getAllLoadedFiles().filter(
+                (file): file is TFolder => file instanceof TFolder
+            );
         }
         return this.cachedFolders;
     }

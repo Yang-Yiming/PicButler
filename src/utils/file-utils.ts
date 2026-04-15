@@ -1,4 +1,4 @@
-import { App, TFile, TFolder, normalizePath, Vault } from "obsidian";
+import { TFolder, normalizePath, Vault } from "obsidian";
 
 /**
  * Checks if a file extension is allowed based on a set of allowed extensions.

@@ -1,8 +1,8 @@
-import { App, PluginSettingTab, Setting, Notice } from "obsidian";
+import { App, Notice, PluginSettingTab, Setting } from "obsidian";
 import PicButlerPlugin from "./main";
 import { FolderSuggest } from "./ui/folder-suggest";
-import { validateImageBedPath, validateNamingRule } from "./utils/validation";
 import { LogLevel } from "./utils/logger";
+import { validateImageBedPath, validateNamingRule } from "./utils/validation";
 
 export interface PicButlerSettings {
 	imageBedPath: string;
@@ -38,24 +38,23 @@ export class PicButlerSettingTab extends PluginSettingTab {
 
 	display(): void {
 		const { containerEl } = this;
-
 		containerEl.empty();
-		containerEl.createEl("h2", { text: "PicButler Settings" });
 
-		// --- Organization Section ---
-		containerEl.createEl("h3", { text: "Organization" });
+		new Setting(containerEl).setName("Media").setHeading();
+		new Setting(containerEl).setName("Organization").setHeading();
 
 		new Setting(containerEl)
-			.setName("Image Bed Path")
-			.setDesc("The folder where PicButler will store your media files.")
+			.setName("Image bed path")
+			.setDesc("Choose the folder where media files are stored.")
 			.addText((text) => {
 				new FolderSuggest(this.app, text.inputEl);
-				text.setPlaceholder("e.g. PicButler")
+				text
+					.setPlaceholder("For example: picbutler")
 					.setValue(this.plugin.settings.imageBedPath)
 					.onChange(async (value) => {
 						const validated = validateImageBedPath(value);
 						if (validated !== value) {
-							new Notice(`PicButler: Image bed path cannot contain '..' or be absolute — reset to '${validated}'.`);
+							new Notice(`Image bed path cannot contain '..' or be absolute. Reset to '${validated}'.`);
 							text.setValue(validated);
 						}
 						this.plugin.settings.imageBedPath = validated;
@@ -64,8 +63,8 @@ export class PicButlerSettingTab extends PluginSettingTab {
 			});
 
 		new Setting(containerEl)
-			.setName("Naming Rule")
-			.setDesc("The rule for renaming files. Use / for subfolders. Placeholders: {{date}}, {{time}}, {{originalname}}, {{notename}}, {{rand}}.")
+			.setName("Naming rule")
+			.setDesc("Rename files with / for subfolders. Available placeholders: {{date}}, {{time}}, {{originalname}}, {{notename}}, {{rand}}.")
 			.addText((text) =>
 				text
 					.setPlaceholder("{{date}}_{{originalname}}")
@@ -73,7 +72,7 @@ export class PicButlerSettingTab extends PluginSettingTab {
 					.onChange(async (value) => {
 						const validated = validateNamingRule(value);
 						if (validated !== value) {
-							new Notice(`PicButler: Naming rule cannot contain '..' — reset to '${validated}'.`);
+							new Notice(`Naming rule cannot contain '..'. Reset to '${validated}'.`);
 							text.setValue(validated);
 						}
 						this.plugin.settings.namingRule = validated;
@@ -82,31 +81,28 @@ export class PicButlerSettingTab extends PluginSettingTab {
 			);
 
 		new Setting(containerEl)
-			.setName("Auto-process Pasted Images")
+			.setName("Auto-process pasted images")
 			.setDesc("Automatically rename and move images when they are pasted into a note.")
 			.addToggle((toggle) =>
-				toggle
-					.setValue(this.plugin.settings.autoProcessPasted)
-					.onChange(async (value) => {
-						this.plugin.settings.autoProcessPasted = value;
-						await this.plugin.saveSettings();
-					})
+				toggle.setValue(this.plugin.settings.autoProcessPasted).onChange(async (value) => {
+					this.plugin.settings.autoProcessPasted = value;
+					await this.plugin.saveSettings();
+				})
 			);
 
 		new Setting(containerEl)
-			.setName("Allowed Extensions")
-			.setDesc("Comma-separated list of file extensions to handle (letters and numbers only, no dots).")
+			.setName("Allowed extensions")
+			.setDesc("Use a comma-separated list of file extensions to handle. Letters and numbers only, without dots.")
 			.addText((text) =>
 				text
-					.setPlaceholder("png,jpg,jpeg...")
 					.setValue(this.plugin.settings.allowedExtensions.join(","))
 					.onChange(async (value) => {
 						const extensions = value
 							.split(",")
-							.map(s => s.trim().replace(/^\./, "").toLowerCase())
-							.filter(s => /^[a-zA-Z0-9]{1,10}$/.test(s));
+							.map((segment) => segment.trim().replace(/^\./, "").toLowerCase())
+							.filter((segment) => /^[a-zA-Z0-9]{1,10}$/.test(segment));
 						if (extensions.length === 0) {
-							new Notice("PicButler: No valid extensions found. Keeping current settings.");
+							new Notice("No valid extensions found. Keeping the current settings.");
 							return;
 						}
 						this.plugin.settings.allowedExtensions = extensions;
@@ -115,72 +111,66 @@ export class PicButlerSettingTab extends PluginSettingTab {
 			);
 
 		new Setting(containerEl)
-			.setName("Exclude Patterns")
-			.setDesc("Comma-separated glob patterns for files to exclude from organization (e.g., Archive/**, Templates/**). Files matching these patterns won't be auto-organized.")
+			.setName("Exclude patterns")
+			.setDesc("Use comma-separated glob patterns for files to exclude, for example archive/** or templates/**.")
 			.addText((text) =>
 				text
-					.setPlaceholder("Archive/**, Templates/**")
+					.setPlaceholder("For example: archive/**, templates/**")
 					.setValue(this.plugin.settings.excludePatterns.join(", "))
 					.onChange(async (value) => {
 						this.plugin.settings.excludePatterns = value
 							.split(",")
-							.map(s => s.trim())
-							.filter(s => s !== "");
+							.map((segment) => segment.trim())
+							.filter((segment) => segment.length > 0);
 						await this.plugin.saveSettings();
 					})
 			);
 
-		// --- Safety Section ---
-		containerEl.createEl("h3", { text: "Safety" });
+		new Setting(containerEl).setName("Safety").setHeading();
 
 		new Setting(containerEl)
-			.setName("Safety Buffer")
-			.setDesc("Minutes to wait before allowing deletion of recently modified files (prevents accidental deletion during active editing).")
+			.setName("Safety buffer")
+			.setDesc("Wait this many minutes before deleting recently modified files to reduce accidental deletion during active editing.")
 			.addText((text) =>
 				text
 					.setPlaceholder("1")
 					.setValue(String(this.plugin.settings.safetyBufferMinutes))
 					.onChange(async (value) => {
-						const minutes = parseInt(value);
-						if (!isNaN(minutes) && minutes >= 0 && minutes <= 60) {
+						const minutes = Number.parseInt(value, 10);
+						if (!Number.isNaN(minutes) && minutes >= 0 && minutes <= 60) {
 							this.plugin.settings.safetyBufferMinutes = minutes;
 							await this.plugin.saveSettings();
 						} else {
-							new Notice("PicButler: Safety buffer must be between 0 and 60 minutes.");
+							new Notice("Safety buffer must be between 0 and 60 minutes.");
 						}
 					})
 			);
 
 		new Setting(containerEl)
-			.setName("Use System Trash")
-			.setDesc("When enabled, deleted files go to the system trash. When disabled, files go to Obsidian's .trash folder (safer, recoverable within the vault).")
+			.setName("Use system trash")
+			.setDesc("When enabled, deleted files go to the system trash. When disabled, files go to Obsidian's .trash folder.")
 			.addToggle((toggle) =>
-				toggle
-					.setValue(this.plugin.settings.useSystemTrash)
-					.onChange(async (value) => {
-						this.plugin.settings.useSystemTrash = value;
-						await this.plugin.saveSettings();
-					})
+				toggle.setValue(this.plugin.settings.useSystemTrash).onChange(async (value) => {
+					this.plugin.settings.useSystemTrash = value;
+					await this.plugin.saveSettings();
+				})
 			);
 
-		// --- Display Section ---
-		containerEl.createEl("h3", { text: "Display" });
+		new Setting(containerEl).setName("Display").setHeading();
 
 		new Setting(containerEl)
 			.setName("Enable GUI")
-			.setDesc("Enable the image bed GUI in the left sidebar.")
+			.setDesc("Show the image bed view in the left sidebar.")
 			.addToggle((toggle) =>
-				toggle
-					.setValue(this.plugin.settings.enableGui)
-					.onChange(async (value) => {
-						this.plugin.settings.enableGui = value;
-						await this.plugin.saveSettings();
-					})
+				toggle.setValue(this.plugin.settings.enableGui).onChange(async (value) => {
+					this.plugin.settings.enableGui = value;
+					await this.plugin.saveSettings();
+				})
 			);
 
 		new Setting(containerEl)
-			.setName("Log Level")
-			.setDesc("Control the verbosity of logging. Debug shows all messages, Error shows only errors.")
+			.setName("Log level")
+			.setDesc("Control logging verbosity. Debug shows all messages. Error shows only errors.")
 			.addDropdown((dropdown) =>
 				dropdown
 					.addOption(String(LogLevel.DEBUG), "Debug")
@@ -190,7 +180,7 @@ export class PicButlerSettingTab extends PluginSettingTab {
 					.addOption(String(LogLevel.NONE), "None")
 					.setValue(String(this.plugin.settings.logLevel))
 					.onChange(async (value) => {
-						this.plugin.settings.logLevel = parseInt(value) as LogLevel;
+						this.plugin.settings.logLevel = Number.parseInt(value, 10) as LogLevel;
 						await this.plugin.saveSettings();
 					})
 			);

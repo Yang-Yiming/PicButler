@@ -1,4 +1,4 @@
-import { Editor, EditorPosition, EditorSelection } from "obsidian";
+import { Editor } from "obsidian";
 
 /**
  * Performs a surgical update of the editor content to preserve scroll position, 
@@ -49,7 +49,7 @@ export function applySurgicalUpdate(editor: Editor, newContent: string): void {
         if (selections.length > 0) {
             try {
                 editor.setSelections(selections);
-            } catch (e) {
+            } catch {
                 // If selections are no longer valid (e.g. lines deleted), 
                 // fall back to the first selection's anchor or start of file.
                 const fallback = selections[0]?.anchor || { line: 0, ch: 0 };
