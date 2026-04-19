@@ -10,6 +10,12 @@ import {
 	parseRouteRules,
 	resolveRouteDecision,
 } from "./utils/routing";
+import {
+	compileSubImageBedRouteRules,
+	SubImageBedCollectionRule,
+	SubImageBedMatcherType,
+	SubImageBedSettings,
+} from "./utils/sub-imagebeds";
 import { validateImageBedPath, validateNamingRule } from "./utils/validation";
 
 export const VIEW_TYPE_IMAGE_BED = "picbutler-image-bed-view";
@@ -282,6 +288,7 @@ export default class PicButlerPlugin extends Plugin {
 		this.settings = Object.assign({}, DEFAULT_SETTINGS, settingsData);
 		this.settings.imageBedPath = validateImageBedPath(this.settings.imageBedPath);
 		this.settings.namingRule = validateNamingRule(this.settings.namingRule);
+		this.settings.subImageBeds = this.normalizeSubImageBeds(this.settings.subImageBeds);
 		this.updateRoutingState();
 		Logger.setLogLevel(this.settings.logLevel);
 	}
@@ -419,12 +426,62 @@ export default class PicButlerPlugin extends Plugin {
 	}
 
 	private updateRoutingState(): void {
-		const parsedRules = parseRouteRules(this.settings.routeRulesText);
+		const compiledSubImageBedRules = compileSubImageBedRouteRules(this.settings.subImageBeds);
+		const combinedRulesText = [compiledSubImageBedRules, this.settings.routeRulesText]
+			.filter((rulesText) => rulesText.trim().length > 0)
+			.join("\n");
+		const parsedRules = parseRouteRules(combinedRulesText);
 		this.routeRules = parsedRules.rules;
 		this.managedImageBedPaths = getManagedImageBedPaths(this.settings, this.routeRules);
 
 		for (const error of parsedRules.errors) {
 			Logger.warn(`Invalid routing rule: ${error}`);
 		}
+	}
+
+	private normalizeSubImageBeds(value: unknown): SubImageBedSettings[] {
+		if (!Array.isArray(value)) {
+			return [];
+		}
+
+		return value
+			.filter((item): item is Record<string, unknown> => typeof item === "object" && item !== null)
+			.map((item, index) => ({
+				id: typeof item.id === "string" && item.id.trim().length > 0 ? item.id : `sub-imagebed-${index + 1}`,
+				name: typeof item.name === "string" && item.name.trim().length > 0 ? item.name.trim() : `Sub-imagebed ${index + 1}`,
+				path: validateImageBedPath(typeof item.path === "string" ? item.path : ""),
+				enabled: typeof item.enabled === "boolean" ? item.enabled : true,
+				collectionRules: this.normalizeSubImageBedCollectionRules(item.collectionRules),
+				protectedPatterns: this.normalizePatternList(item.protectedPatterns),
+			}));
+	}
+
+	private normalizeSubImageBedCollectionRules(value: unknown): SubImageBedCollectionRule[] {
+		if (!Array.isArray(value)) {
+			return [];
+		}
+
+		return value
+			.filter((item): item is Record<string, unknown> => typeof item === "object" && item !== null)
+			.map((item) => ({
+				type: this.normalizeSubImageBedMatcherType(item.type),
+				pattern: typeof item.pattern === "string" ? item.pattern.trim() : "",
+			}))
+			.filter((rule) => rule.pattern.length > 0);
+	}
+
+	private normalizeSubImageBedMatcherType(value: unknown): SubImageBedMatcherType {
+		return value === "path" || value === "name" || value === "note" ? value : "note";
+	}
+
+	private normalizePatternList(value: unknown): string[] {
+		if (!Array.isArray(value)) {
+			return [];
+		}
+
+		return value
+			.filter((item): item is string => typeof item === "string")
+			.map((item) => item.trim())
+			.filter((item) => item.length > 0);
 	}
 }

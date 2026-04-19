@@ -2,6 +2,11 @@ import { App, Notice, PluginSettingTab, Setting } from "obsidian";
 import PicButlerPlugin from "./main";
 import { FolderSuggest } from "./ui/folder-suggest";
 import { LogLevel } from "./utils/logger";
+import {
+	createSubImageBed,
+	SubImageBedMatcherType,
+	SubImageBedSettings,
+} from "./utils/sub-imagebeds";
 import { validateImageBedPath, validateNamingRule } from "./utils/validation";
 
 export interface PicButlerSettings {
@@ -15,6 +20,7 @@ export interface PicButlerSettings {
 	useSystemTrash: boolean;
 	excludePatterns: string[];
 	routeRulesText: string;
+	subImageBeds: SubImageBedSettings[];
 }
 
 export const DEFAULT_SETTINGS: PicButlerSettings = {
@@ -28,6 +34,13 @@ export const DEFAULT_SETTINGS: PicButlerSettings = {
 	useSystemTrash: false,
 	excludePatterns: [],
 	routeRulesText: "",
+	subImageBeds: [],
+};
+
+const SUB_IMAGE_BED_MATCHER_LABELS: Record<SubImageBedMatcherType, string> = {
+	note: "Note path",
+	path: "File path",
+	name: "File name",
 };
 
 export class PicButlerSettingTab extends PluginSettingTab {
@@ -128,11 +141,39 @@ export class PicButlerSettingTab extends PluginSettingTab {
 					})
 			);
 
+		new Setting(containerEl).setName("Sub-imagebeds").setHeading();
+
 		new Setting(containerEl)
-			.setName("Routing rules")
+			.setName("Sub-imagebeds")
+			.setDesc("Create extra image beds and define which files should be routed into each one.")
+			.addButton((button) =>
+				button
+					.setButtonText("+ Add sub-imagebed")
+					.setCta()
+					.onClick(async () => {
+						this.plugin.settings.subImageBeds.push(createSubImageBed());
+						await this.plugin.saveSettings();
+						this.display();
+					})
+			);
+
+		if (this.plugin.settings.subImageBeds.length === 0) {
+			const emptyState = containerEl.createEl("p", {
+				text: "No sub-imagebeds yet. Files that do not match a sub-imagebed go to the main image bed.",
+				cls: "setting-item-description",
+			});
+			emptyState.addClass("picbutler-settings-empty");
+		}
+
+		for (const subImageBed of this.plugin.settings.subImageBeds) {
+			this.renderSubImageBedSettings(containerEl, subImageBed);
+		}
+
+		new Setting(containerEl)
+			.setName("Advanced routing rules")
 			.setDesc(
 				[
-					"Use one rule per line. Supported matchers: note:<glob>, path:<glob>, name:<regex>.",
+					"Optional. Use one rule per line for cases not covered by sub-imagebeds. Supported matchers: note:<glob>, path:<glob>, name:<regex>.",
 					"Targets can be an image bed path or 'ignore'. Example: note:Papers/** -> Papers/_assets",
 				].join(" ")
 			)
@@ -206,5 +247,133 @@ export class PicButlerSettingTab extends PluginSettingTab {
 						await this.plugin.saveSettings();
 					})
 			);
+	}
+
+	private renderSubImageBedSettings(containerEl: HTMLElement, subImageBed: SubImageBedSettings): void {
+		const section = containerEl.createDiv({ cls: "picbutler-sub-imagebed-settings" });
+
+		new Setting(section)
+			.setName(subImageBed.name || "Sub-imagebed")
+			.setDesc(subImageBed.enabled ? "Enabled" : "Disabled")
+			.addToggle((toggle) =>
+				toggle.setValue(subImageBed.enabled).onChange(async (value) => {
+					subImageBed.enabled = value;
+					await this.plugin.saveSettings();
+					this.display();
+				})
+			)
+			.addButton((button) =>
+				button
+					.setButtonText("Remove")
+					.setWarning()
+					.onClick(async () => {
+						this.plugin.settings.subImageBeds = this.plugin.settings.subImageBeds.filter((item) => item.id !== subImageBed.id);
+						await this.plugin.saveSettings();
+						this.display();
+					})
+			);
+
+		new Setting(section)
+			.setName("Name")
+			.setDesc("Used only to identify this sub-imagebed in settings.")
+			.addText((text) =>
+				text
+					.setPlaceholder("For example: Papers")
+					.setValue(subImageBed.name)
+					.onChange(async (value) => {
+						subImageBed.name = value.trim();
+						await this.plugin.saveSettings();
+					})
+			);
+
+		new Setting(section)
+			.setName("Path")
+			.setDesc("Files routed to this sub-imagebed are stored here.")
+			.addText((text) => {
+				new FolderSuggest(this.app, text.inputEl);
+				text
+					.setPlaceholder("For example: Papers/_assets")
+					.setValue(subImageBed.path)
+					.onChange(async (value) => {
+						const validated = validateImageBedPath(value);
+						if (validated !== value) {
+							new Notice(`Sub-imagebed path cannot contain '..' or be absolute. Reset to '${validated}'.`);
+							text.setValue(validated);
+						}
+						subImageBed.path = validated;
+						await this.plugin.saveSettings();
+					});
+			});
+
+		for (const [index, rule] of subImageBed.collectionRules.entries()) {
+			new Setting(section)
+				.setName(index === 0 ? "Collect files when" : "Or when")
+				.setDesc("Files matching this rule are routed to this sub-imagebed.")
+				.addDropdown((dropdown) => {
+					for (const [value, label] of Object.entries(SUB_IMAGE_BED_MATCHER_LABELS)) {
+						dropdown.addOption(value, label);
+					}
+					dropdown.setValue(rule.type).onChange(async (value) => {
+						rule.type = value as SubImageBedMatcherType;
+						await this.plugin.saveSettings();
+					});
+				})
+				.addText((text) =>
+					text
+						.setPlaceholder(this.getCollectionRulePlaceholder(rule.type))
+						.setValue(rule.pattern)
+						.onChange(async (value) => {
+							rule.pattern = value.trim();
+							await this.plugin.saveSettings();
+						})
+				)
+				.addButton((button) =>
+					button
+						.setButtonText("Remove")
+						.setDisabled(subImageBed.collectionRules.length <= 1)
+						.onClick(async () => {
+							subImageBed.collectionRules.splice(index, 1);
+							await this.plugin.saveSettings();
+							this.display();
+						})
+				);
+		}
+
+		new Setting(section)
+			.setName("Add collection rule")
+			.setDesc("Add another condition that routes files to this sub-imagebed.")
+			.addButton((button) =>
+				button.setButtonText("+ Add rule").onClick(async () => {
+					subImageBed.collectionRules.push({ type: "note", pattern: "" });
+					await this.plugin.saveSettings();
+					this.display();
+				})
+			);
+
+		new Setting(section)
+			.setName("Protected file patterns")
+			.setDesc("Optional comma-separated file path patterns to ignore before routing into this sub-imagebed.")
+			.addText((text) =>
+				text
+					.setPlaceholder("For example: Papers/Templates/**")
+					.setValue(subImageBed.protectedPatterns.join(", "))
+					.onChange(async (value) => {
+						subImageBed.protectedPatterns = value
+							.split(",")
+							.map((segment) => segment.trim())
+							.filter((segment) => segment.length > 0);
+						await this.plugin.saveSettings();
+					})
+			);
+	}
+
+	private getCollectionRulePlaceholder(type: SubImageBedMatcherType): string {
+		if (type === "note") {
+			return "For example: Papers/**";
+		}
+		if (type === "path") {
+			return "For example: Inbox/**";
+		}
+		return "For example: ^paper-.*";
 	}
 }

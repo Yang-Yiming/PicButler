@@ -6,6 +6,7 @@ import {
 	parseRouteRules,
 	resolveRouteDecision,
 } from "../src/utils/routing";
+import { compileSubImageBedRouteRules } from "../src/utils/sub-imagebeds";
 
 describe("routing", () => {
 	it("parses note, path, and name rules", () => {
@@ -68,6 +69,40 @@ describe("routing", () => {
 
 		const decision = resolveRouteDecision(
 			{ file, activeNotePath: null },
+			{ imageBedPath: "PicButler", excludePatterns: [] },
+			parsed.rules,
+			getManagedImageBedPaths({ imageBedPath: "PicButler" }, parsed.rules)
+		);
+
+		expect(decision).toEqual({
+			type: "route",
+			imageBedPath: "Papers/_assets",
+			source: "rule",
+		});
+	});
+
+	it("compiles sub-imagebeds into routing rules", () => {
+		const routeRulesText = compileSubImageBedRouteRules([
+			{
+				id: "papers",
+				name: "Papers",
+				path: "Papers/_assets",
+				enabled: true,
+				collectionRules: [
+					{ type: "note", pattern: "Papers/**" },
+					{ type: "name", pattern: "^paper-.*" },
+				],
+				protectedPatterns: ["Papers/Templates/**"],
+			},
+		]);
+		const parsed = parseRouteRules(routeRulesText);
+
+		expect(parsed.errors).toEqual([]);
+		expect(parsed.rules).toHaveLength(3);
+		expect(parsed.rules[0]?.action.type).toBe("ignore");
+
+		const decision = resolveRouteDecision(
+			{ file: new TFile("Inbox/pasted.png"), activeNotePath: "Papers/Reading.md" },
 			{ imageBedPath: "PicButler", excludePatterns: [] },
 			parsed.rules,
 			getManagedImageBedPaths({ imageBedPath: "PicButler" }, parsed.rules)
