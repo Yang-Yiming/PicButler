@@ -32,7 +32,7 @@ describe("routing", () => {
 
 		const decision = resolveRouteDecision(
 			{ file, activeNotePath: "Papers/Reading note.md" },
-			{ imageBedPath: "PicButler", excludePatterns: [] },
+			{ imageBedPath: "PicButler", excludePatterns: [], allowedExtensions: ["png", "jpg", "jpeg"] },
 			parsed.rules,
 			getManagedImageBedPaths({ imageBedPath: "PicButler" }, parsed.rules)
 		);
@@ -53,7 +53,7 @@ describe("routing", () => {
 		expect(
 			resolveRouteDecision(
 				{ file, activeNotePath: "Papers/Reading note.md" },
-				{ imageBedPath: "PicButler", excludePatterns: [] },
+				{ imageBedPath: "PicButler", excludePatterns: [], allowedExtensions: ["png", "jpg", "jpeg"] },
 				parsed.rules,
 				managedImageBedPaths
 			)
@@ -69,7 +69,7 @@ describe("routing", () => {
 
 		const decision = resolveRouteDecision(
 			{ file, activeNotePath: null },
-			{ imageBedPath: "PicButler", excludePatterns: [] },
+			{ imageBedPath: "PicButler", excludePatterns: [], allowedExtensions: ["png", "jpg", "jpeg"] },
 			parsed.rules,
 			getManagedImageBedPaths({ imageBedPath: "PicButler" }, parsed.rules)
 		);
@@ -82,36 +82,72 @@ describe("routing", () => {
 	});
 
 	it("compiles sub-imagebeds into routing rules", () => {
-		const routeRulesText = compileSubImageBedRouteRules([
+		const compiledRules = compileSubImageBedRouteRules([
 			{
 				id: "papers",
 				name: "Papers",
 				path: "Papers/_assets",
 				enabled: true,
 				collectionRules: [
-					{ type: "note", pattern: "Papers/**" },
-					{ type: "name", pattern: "^paper-.*" },
+					{ type: "note", pattern: "Papers/**", mediaScope: "images", extensions: [] },
+					{ type: "name", pattern: "^paper-.*", mediaScope: "images", extensions: [] },
 				],
+				collapsed: false,
 				protectedPatterns: ["Papers/Templates/**"],
 			},
 		]);
-		const parsed = parseRouteRules(routeRulesText);
-
-		expect(parsed.errors).toEqual([]);
-		expect(parsed.rules).toHaveLength(3);
-		expect(parsed.rules[0]?.action.type).toBe("ignore");
+		expect(compiledRules).toHaveLength(3);
+		expect(compiledRules[0]?.action.type).toBe("ignore");
 
 		const decision = resolveRouteDecision(
 			{ file: new TFile("Inbox/pasted.png"), activeNotePath: "Papers/Reading.md" },
-			{ imageBedPath: "PicButler", excludePatterns: [] },
-			parsed.rules,
-			getManagedImageBedPaths({ imageBedPath: "PicButler" }, parsed.rules)
+			{ imageBedPath: "PicButler", excludePatterns: [], allowedExtensions: ["png", "jpg", "mp4"] },
+			compiledRules,
+			getManagedImageBedPaths({ imageBedPath: "PicButler" }, compiledRules)
 		);
 
 		expect(decision).toEqual({
 			type: "route",
 			imageBedPath: "Papers/_assets",
 			source: "rule",
+		});
+	});
+
+	it("lets a sub-imagebed rule target custom extensions", () => {
+		const compiledRules = compileSubImageBedRouteRules([
+			{
+				id: "videos",
+				name: "Videos",
+				path: "Research/Videos",
+				enabled: true,
+				collapsed: false,
+				collectionRules: [{ type: "note", pattern: "Research/**", mediaScope: "custom", extensions: ["mp4", "mov"] }],
+				protectedPatterns: [],
+			},
+		]);
+
+		const videoDecision = resolveRouteDecision(
+			{ file: new TFile("Inbox/clip.mp4"), activeNotePath: "Research/Note.md" },
+			{ imageBedPath: "PicButler", excludePatterns: [], allowedExtensions: ["png", "jpg", "mp4", "mov"] },
+			compiledRules,
+			getManagedImageBedPaths({ imageBedPath: "PicButler" }, compiledRules)
+		);
+		expect(videoDecision).toEqual({
+			type: "route",
+			imageBedPath: "Research/Videos",
+			source: "rule",
+		});
+
+		const imageDecision = resolveRouteDecision(
+			{ file: new TFile("Inbox/figure.png"), activeNotePath: "Research/Note.md" },
+			{ imageBedPath: "PicButler", excludePatterns: [], allowedExtensions: ["png", "jpg", "mp4", "mov"] },
+			compiledRules,
+			getManagedImageBedPaths({ imageBedPath: "PicButler" }, compiledRules)
+		);
+		expect(imageDecision).toEqual({
+			type: "route",
+			imageBedPath: "PicButler",
+			source: "default",
 		});
 	});
 });

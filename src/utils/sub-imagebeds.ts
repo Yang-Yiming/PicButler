@@ -1,10 +1,14 @@
+import type { ImageRouteRule, RouteMediaScope } from "./routing";
 import { validateImageBedPath } from "./validation";
 
 export type SubImageBedMatcherType = "note" | "path" | "name";
+export type SubImageBedMediaScopeType = "images" | "all-supported" | "custom";
 
 export interface SubImageBedCollectionRule {
 	type: SubImageBedMatcherType;
 	pattern: string;
+	mediaScope: SubImageBedMediaScopeType;
+	extensions: string[];
 }
 
 export interface SubImageBedSettings {
@@ -12,6 +16,7 @@ export interface SubImageBedSettings {
 	name: string;
 	path: string;
 	enabled: boolean;
+	collapsed?: boolean;
 	collectionRules: SubImageBedCollectionRule[];
 	protectedPatterns: string[];
 }
@@ -22,13 +27,15 @@ export function createSubImageBed(): SubImageBedSettings {
 		name: "New sub-imagebed",
 		path: "PicButler/Sub-imagebed",
 		enabled: true,
-		collectionRules: [{ type: "note", pattern: "" }],
+		collapsed: false,
+		collectionRules: [{ type: "note", pattern: "", mediaScope: "images", extensions: [] }],
 		protectedPatterns: [],
 	};
 }
 
-export function compileSubImageBedRouteRules(subImageBeds: SubImageBedSettings[]): string {
-	const lines: string[] = [];
+export function compileSubImageBedRouteRules(subImageBeds: SubImageBedSettings[]): ImageRouteRule[] {
+	const rules: ImageRouteRule[] = [];
+	let index = 0;
 
 	for (const subImageBed of subImageBeds) {
 		if (!subImageBed.enabled) {
@@ -39,17 +46,53 @@ export function compileSubImageBedRouteRules(subImageBeds: SubImageBedSettings[]
 		for (const pattern of subImageBed.protectedPatterns) {
 			const trimmedPattern = pattern.trim();
 			if (trimmedPattern.length > 0) {
-				lines.push(`path:${trimmedPattern} -> ignore`);
+				index++;
+				rules.push({
+					id: `sub-imagebed-ignore-${index}`,
+					match: { type: "filePathGlob", pattern: trimmedPattern },
+					action: { type: "ignore" },
+				});
 			}
 		}
 
 		for (const rule of subImageBed.collectionRules) {
 			const pattern = rule.pattern.trim();
 			if (pattern.length > 0) {
-				lines.push(`${rule.type}:${pattern} -> ${targetPath}`);
+				index++;
+				rules.push({
+					id: `sub-imagebed-route-${index}`,
+					match: toRouteMatch(rule.type, pattern),
+					action: { type: "route", imageBedPath: targetPath },
+					mediaScope: toRouteMediaScope(rule.mediaScope, rule.extensions),
+				});
 			}
 		}
 	}
 
-	return lines.join("\n");
+	return rules;
+}
+
+function toRouteMatch(type: SubImageBedMatcherType, pattern: string): ImageRouteRule["match"] {
+	if (type === "note") {
+		return { type: "notePathGlob", pattern };
+	}
+	if (type === "path") {
+		return { type: "filePathGlob", pattern };
+	}
+	return { type: "fileNameRegex", pattern };
+}
+
+function toRouteMediaScope(type: SubImageBedMediaScopeType, extensions: string[]): RouteMediaScope {
+	if (type === "images") {
+		return { type: "images" };
+	}
+	if (type === "all-supported") {
+		return { type: "all-supported" };
+	}
+	return {
+		type: "extensions",
+		extensions: extensions
+			.map((item) => item.trim().replace(/^\./, "").toLowerCase())
+			.filter((item) => item.length > 0),
+	};
 }

@@ -8,6 +8,11 @@ export type RouteMatch =
 	| { type: "filePathGlob"; pattern: string }
 	| { type: "fileNameRegex"; pattern: string };
 
+export type RouteMediaScope =
+	| { type: "images" }
+	| { type: "all-supported" }
+	| { type: "extensions"; extensions: string[] };
+
 export type RouteAction =
 	| { type: "route"; imageBedPath: string }
 	| { type: "ignore" };
@@ -16,6 +21,7 @@ export interface ImageRouteRule {
 	id: string;
 	match: RouteMatch;
 	action: RouteAction;
+	mediaScope?: RouteMediaScope;
 }
 
 export interface ParsedRouteRules {
@@ -116,7 +122,7 @@ export function isManagedImageBedPath(filePath: string, managedImageBedPaths: st
 
 export function resolveRouteDecision(
 	context: RouteContext,
-	settings: Pick<PicButlerSettings, "imageBedPath" | "excludePatterns">,
+	settings: Pick<PicButlerSettings, "imageBedPath" | "excludePatterns" | "allowedExtensions">,
 	rules: ImageRouteRule[],
 	managedImageBedPaths: string[]
 ): RouteDecision {
@@ -129,7 +135,7 @@ export function resolveRouteDecision(
 	}
 
 	for (const rule of rules) {
-		if (!matchesRoute(rule, context)) {
+		if (!matchesRoute(rule, context, settings.allowedExtensions)) {
 			continue;
 		}
 
@@ -151,7 +157,13 @@ export function resolveRouteDecision(
 	};
 }
 
-function matchesRoute(rule: ImageRouteRule, context: RouteContext): boolean {
+const IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "svg", "webp", "bmp", "ico", "tiff", "avif"]);
+
+function matchesRoute(rule: ImageRouteRule, context: RouteContext, allowedExtensions: string[]): boolean {
+	if (!matchesMediaScope(rule.mediaScope, context.file.extension, allowedExtensions)) {
+		return false;
+	}
+
 	switch (rule.match.type) {
 		case "notePathGlob":
 			return typeof context.activeNotePath === "string" && matchesPattern(context.activeNotePath, rule.match.pattern);
@@ -164,4 +176,18 @@ function matchesRoute(rule: ImageRouteRule, context: RouteContext): boolean {
 				return false;
 			}
 	}
+}
+
+function matchesMediaScope(mediaScope: RouteMediaScope | undefined, extension: string, allowedExtensions: string[]): boolean {
+	const normalizedExtension = extension.toLowerCase();
+
+	if (!mediaScope || mediaScope.type === "all-supported") {
+		return allowedExtensions.map((item) => item.toLowerCase()).includes(normalizedExtension);
+	}
+
+	if (mediaScope.type === "images") {
+		return IMAGE_EXTENSIONS.has(normalizedExtension);
+	}
+
+	return mediaScope.extensions.includes(normalizedExtension);
 }

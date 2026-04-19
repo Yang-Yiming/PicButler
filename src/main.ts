@@ -14,6 +14,7 @@ import {
 	compileSubImageBedRouteRules,
 	SubImageBedCollectionRule,
 	SubImageBedMatcherType,
+	SubImageBedMediaScopeType,
 	SubImageBedSettings,
 } from "./utils/sub-imagebeds";
 import { validateImageBedPath, validateNamingRule } from "./utils/validation";
@@ -369,7 +370,11 @@ export default class PicButlerPlugin extends Plugin {
 				file,
 				activeNotePath: activeNote?.path,
 			},
-			this.settings,
+			{
+				imageBedPath: this.settings.imageBedPath,
+				excludePatterns: this.settings.excludePatterns,
+				allowedExtensions: this.settings.allowedExtensions,
+			},
 			this.routeRules,
 			this.managedImageBedPaths
 		);
@@ -427,11 +432,8 @@ export default class PicButlerPlugin extends Plugin {
 
 	private updateRoutingState(): void {
 		const compiledSubImageBedRules = compileSubImageBedRouteRules(this.settings.subImageBeds);
-		const combinedRulesText = [compiledSubImageBedRules, this.settings.routeRulesText]
-			.filter((rulesText) => rulesText.trim().length > 0)
-			.join("\n");
-		const parsedRules = parseRouteRules(combinedRulesText);
-		this.routeRules = parsedRules.rules;
+		const parsedRules = parseRouteRules(this.settings.routeRulesText);
+		this.routeRules = [...compiledSubImageBedRules, ...parsedRules.rules];
 		this.managedImageBedPaths = getManagedImageBedPaths(this.settings, this.routeRules);
 
 		for (const error of parsedRules.errors) {
@@ -451,6 +453,7 @@ export default class PicButlerPlugin extends Plugin {
 				name: typeof item.name === "string" && item.name.trim().length > 0 ? item.name.trim() : `Sub-imagebed ${index + 1}`,
 				path: validateImageBedPath(typeof item.path === "string" ? item.path : ""),
 				enabled: typeof item.enabled === "boolean" ? item.enabled : true,
+				collapsed: typeof item.collapsed === "boolean" ? item.collapsed : false,
 				collectionRules: this.normalizeSubImageBedCollectionRules(item.collectionRules),
 				protectedPatterns: this.normalizePatternList(item.protectedPatterns),
 			}));
@@ -466,12 +469,18 @@ export default class PicButlerPlugin extends Plugin {
 			.map((item) => ({
 				type: this.normalizeSubImageBedMatcherType(item.type),
 				pattern: typeof item.pattern === "string" ? item.pattern.trim() : "",
+				mediaScope: this.normalizeSubImageBedMediaScope(item.mediaScope),
+				extensions: this.normalizePatternList(item.extensions).map((item) => item.replace(/^\./, "").toLowerCase()),
 			}))
 			.filter((rule) => rule.pattern.length > 0);
 	}
 
 	private normalizeSubImageBedMatcherType(value: unknown): SubImageBedMatcherType {
 		return value === "path" || value === "name" || value === "note" ? value : "note";
+	}
+
+	private normalizeSubImageBedMediaScope(value: unknown): SubImageBedMediaScopeType {
+		return value === "all-supported" || value === "custom" || value === "images" ? value : "images";
 	}
 
 	private normalizePatternList(value: unknown): string[] {

@@ -342,6 +342,191 @@
     font-size: var(--font-ui-smaller);
 }
 
+.picbutler-settings-section {
+    margin: 18px 0 24px;
+    padding-top: 6px;
+    border-top: 1px solid var(--background-modifier-border);
+}
+
+.picbutler-settings-section-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 8px;
+}
+
+.picbutler-settings-section-title h3 {
+    margin: 0;
+    font-size: var(--font-ui-medium);
+    font-weight: 650;
+}
+
+.picbutler-settings-section-title p {
+    margin: 4px 0 0;
+    color: var(--text-muted);
+    line-height: 1.45;
+    max-width: 560px;
+}
+
+.picbutler-sub-imagebed-add {
+    white-space: nowrap;
+}
+
+.picbutler-sub-imagebed-empty {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 14px 0 6px;
+    color: var(--text-muted);
+}
+
+.picbutler-sub-imagebed-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-top: 12px;
+}
+
+.picbutler-sub-imagebed-card {
+    border: 1px solid var(--background-modifier-border);
+    border-radius: 12px;
+    padding: 8px 14px 12px;
+    background: var(--background-primary);
+}
+
+.picbutler-sub-imagebed-card-header {
+    margin-bottom: 0;
+}
+
+.picbutler-sub-imagebed-card-header.setting-item {
+    border-top: 0;
+    padding-top: 0;
+    padding-bottom: 8px;
+    border-radius: 10px;
+    transition: background-color 0.14s ease;
+}
+
+.picbutler-sub-imagebed-card-header-clickable {
+    cursor: pointer;
+}
+
+.picbutler-sub-imagebed-card-header-clickable:hover {
+    background: var(--background-secondary);
+}
+
+.picbutler-sub-imagebed-header-info {
+    cursor: inherit;
+}
+
+.picbutler-sub-imagebed-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.picbutler-sub-imagebed-chevron {
+    font-size: 12px;
+    color: var(--text-muted);
+    transition: transform 0.18s ease;
+}
+
+.picbutler-sub-imagebed-chevron.is-collapsed {
+    transform: rotate(-90deg);
+}
+
+.picbutler-sub-imagebed-badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 0 0 8px;
+}
+
+.picbutler-sub-imagebed-badge {
+    display: inline-flex;
+    align-items: center;
+    min-height: 22px;
+    padding: 0 8px;
+    border-radius: 8px;
+    font-size: 11px;
+    color: var(--text-muted);
+    background: var(--background-secondary);
+    border: 1px solid var(--background-modifier-border);
+}
+
+.picbutler-sub-imagebed-badge.is-enabled {
+    color: var(--interactive-accent);
+    background: color-mix(in srgb, var(--interactive-accent) 8%, var(--background-secondary));
+    border-color: color-mix(in srgb, var(--interactive-accent) 24%, var(--background-modifier-border));
+}
+
+.picbutler-sub-imagebed-badge.is-disabled {
+    opacity: 0.75;
+}
+
+.picbutler-sub-imagebed-card-content {
+    margin: 6px 0 0 14px;
+    padding: 10px 0 0 14px;
+    border-top: 1px solid var(--background-modifier-border);
+    border-left: 1px solid color-mix(in srgb, var(--background-modifier-border) 72%, transparent);
+}
+
+.picbutler-sub-imagebed-card-content.is-collapsed {
+    display: none;
+}
+
+.picbutler-sub-imagebed-card-body {
+    display: grid;
+    gap: 10px;
+}
+
+.picbutler-sub-imagebed-panel {
+    padding: 0;
+    border-radius: 0;
+    background: transparent;
+    border: 0;
+}
+
+.picbutler-sub-imagebed-panel > h4,
+.picbutler-sub-imagebed-panel-header h4 {
+    margin: 0;
+    font-size: var(--font-ui-small);
+    font-weight: 650;
+}
+
+.picbutler-sub-imagebed-panel-header {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 0 0 4px;
+    padding: 2px 0 0;
+}
+
+.picbutler-sub-imagebed-panel-header span {
+    color: var(--text-muted);
+    font-size: var(--font-ui-smaller);
+    line-height: 1.45;
+}
+
+.picbutler-sub-imagebed-panel .setting-item {
+    padding-left: 12px;
+    padding-right: 12px;
+    padding-top: 12px;
+    padding-bottom: 12px;
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--background-secondary) 44%, transparent);
+}
+
+.picbutler-sub-imagebed-panel .setting-item:first-of-type {
+    border-top: 0;
+    padding-top: 8px;
+}
+
+.picbutler-sub-imagebed-panel .setting-item-control {
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
 @media (max-width: 720px) {
     .picbutler-header {
         flex-wrap: wrap;
@@ -361,5 +546,14 @@
     .picbutler-image-grid,
     .picbutler-group-grid {
         grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+    }
+
+    .picbutler-settings-section-header {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .picbutler-sub-imagebed-add {
+        width: 100%;
     }
 }
