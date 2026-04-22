@@ -290,6 +290,7 @@ export default class PicButlerPlugin extends Plugin {
 		this.settings.imageBedPath = validateImageBedPath(this.settings.imageBedPath);
 		this.settings.namingRule = validateNamingRule(this.settings.namingRule);
 		this.settings.subImageBeds = this.normalizeSubImageBeds(this.settings.subImageBeds);
+		this.settings.selectedImageBedId = this.validateSelectedImageBedId(this.settings.selectedImageBedId);
 		this.updateRoutingState();
 		Logger.setLogLevel(this.settings.logLevel);
 	}
@@ -492,5 +493,16 @@ export default class PicButlerPlugin extends Plugin {
 			.filter((item): item is string => typeof item === "string")
 			.map((item) => item.trim())
 			.filter((item) => item.length > 0);
+	}
+
+	private validateSelectedImageBedId(id: unknown): string | null {
+		if (typeof id !== "string") {
+			return null;
+		}
+		const subImageBed = this.settings.subImageBeds.find((item) => item.id === id);
+		if (!subImageBed || !subImageBed.enabled) {
+			return null;
+		}
+		return id;
 	}
 }

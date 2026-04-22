@@ -1,4 +1,4 @@
-import { App, Notice, PluginSettingTab, Setting } from "obsidian";
+import { App, Notice, PluginSettingTab, setIcon, Setting } from "obsidian";
 import PicButlerPlugin from "./main";
 import { FolderSuggest } from "./ui/folder-suggest";
 import { LogLevel } from "./utils/logger";
@@ -22,6 +22,7 @@ export interface PicButlerSettings {
 	excludePatterns: string[];
 	routeRulesText: string;
 	subImageBeds: SubImageBedSettings[];
+	selectedImageBedId: string | null;
 }
 
 export const DEFAULT_SETTINGS: PicButlerSettings = {
@@ -36,6 +37,7 @@ export const DEFAULT_SETTINGS: PicButlerSettings = {
 	excludePatterns: [],
 	routeRulesText: "",
 	subImageBeds: [],
+	selectedImageBedId: null,
 };
 
 const SUB_IMAGE_BED_MATCHER_LABELS: Record<SubImageBedMatcherType, string> = {
@@ -234,7 +236,10 @@ export class PicButlerSettingTab extends PluginSettingTab {
 		const section = containerEl.createDiv({ cls: "picbutler-settings-section picbutler-sub-imagebeds-section" });
 		const header = section.createDiv({ cls: "picbutler-settings-section-header" });
 		const titleGroup = header.createDiv({ cls: "picbutler-settings-section-title" });
-		titleGroup.createEl("h3", { text: "Sub-imagebeds" });
+		const titleRow = titleGroup.createEl("div", { cls: "picbutler-settings-section-title-text" });
+		const titleIcon = titleRow.createSpan({ cls: "picbutler-settings-section-icon" });
+		setIcon(titleIcon, "layers");
+		titleRow.appendText(" Sub-imagebeds");
 		titleGroup.createEl("p", {
 			text: "Create extra destinations, then define which notes or files route into each one.",
 		});
@@ -291,10 +296,10 @@ export class PicButlerSettingTab extends PluginSettingTab {
 		headerSetting.settingEl.addClass("picbutler-sub-imagebed-card-header-clickable");
 		headerSetting.settingEl.setAttribute("aria-expanded", String(!subImageBed.collapsed));
 		headerSetting.nameEl.addClass("picbutler-sub-imagebed-title");
-		headerSetting.nameEl.createSpan({
-			text: "▾",
+		const chevron = headerSetting.nameEl.createSpan({
 			cls: `picbutler-sub-imagebed-chevron${subImageBed.collapsed ? " is-collapsed" : ""}`,
 		});
+		setIcon(chevron, "chevron-down");
 		headerSetting.infoEl.addClass("picbutler-sub-imagebed-header-info");
 		headerSetting.settingEl.addEventListener("click", (event) => {
 			const target = event.target;
@@ -394,80 +399,100 @@ export class PicButlerSettingTab extends PluginSettingTab {
 		});
 
 		for (const [index, rule] of subImageBed.collectionRules.entries()) {
-			new Setting(section)
-				.setName(index === 0 ? "Collect files when" : "Or when")
-				.setDesc("Choose the match type, then decide whether this rule should catch images only or a wider set of supported media.")
-				.addDropdown((dropdown) => {
-					for (const [value, label] of Object.entries(SUB_IMAGE_BED_MATCHER_LABELS)) {
-						dropdown.addOption(value, label);
+			const ruleRow = section.createDiv({ cls: "picbutler-rule-row" });
+
+			const topRow = ruleRow.createDiv({ cls: "picbutler-rule-row-header" });
+			topRow.createEl("span", { cls: "picbutler-rule-number", text: `Rule ${index + 1}` });
+
+			const matchSelect = topRow.createEl("select", { cls: "dropdown" });
+			for (const [value, label] of Object.entries(SUB_IMAGE_BED_MATCHER_LABELS)) {
+				matchSelect.createEl("option", { text: label, value });
+			}
+			matchSelect.value = rule.type;
+			matchSelect.addEventListener("change", () => {
+				void (async () => {
+					rule.type = matchSelect.value as SubImageBedMatcherType;
+					await this.plugin.saveSettings();
+					this.display();
+				})();
+			});
+
+			const scopeSelect = topRow.createEl("select", { cls: "dropdown" });
+			for (const [value, label] of Object.entries(SUB_IMAGE_BED_MEDIA_SCOPE_LABELS)) {
+				scopeSelect.createEl("option", { text: label, value });
+			}
+			scopeSelect.value = rule.mediaScope;
+			scopeSelect.addEventListener("change", () => {
+				void (async () => {
+					rule.mediaScope = scopeSelect.value as SubImageBedMediaScopeType;
+					if (rule.mediaScope !== "custom") {
+						rule.extensions = [];
 					}
-					dropdown.setValue(rule.type).onChange(async (value) => {
-						rule.type = value as SubImageBedMatcherType;
-						await this.plugin.saveSettings();
-					});
-				})
-				.addDropdown((dropdown) => {
-					for (const [value, label] of Object.entries(SUB_IMAGE_BED_MEDIA_SCOPE_LABELS)) {
-						dropdown.addOption(value, label);
-					}
-					dropdown.setValue(rule.mediaScope).onChange(async (value) => {
-						rule.mediaScope = value as SubImageBedMediaScopeType;
-						if (rule.mediaScope !== "custom") {
-							rule.extensions = [];
-						}
-						await this.plugin.saveSettings();
-						this.display();
-					});
-				})
-				.addText((text) =>
-					text
-						.setPlaceholder(this.getCollectionRulePlaceholder(rule.type))
-						.setValue(rule.pattern)
-						.onChange(async (value) => {
-							rule.pattern = value.trim();
-							await this.plugin.saveSettings();
-						})
-				)
-				.addButton((button) =>
-					button
-						.setButtonText("Remove")
-						.setDisabled(subImageBed.collectionRules.length <= 1)
-						.onClick(async () => {
-							subImageBed.collectionRules.splice(index, 1);
-							await this.plugin.saveSettings();
-							this.display();
-						})
-				);
+					await this.plugin.saveSettings();
+					this.display();
+				})();
+			});
+
+			const removeBtn = topRow.createEl("button", {
+				text: "Remove",
+				cls: "mod-warning",
+			});
+			removeBtn.disabled = subImageBed.collectionRules.length <= 1;
+			removeBtn.addEventListener("click", () => {
+				void (async () => {
+					subImageBed.collectionRules.splice(index, 1);
+					await this.plugin.saveSettings();
+					this.display();
+				})();
+			});
+
+			const patternRow = ruleRow.createDiv({ cls: "picbutler-rule-row-pattern" });
+			const patternInput = patternRow.createEl("input", {
+				type: "text",
+				cls: "picbutler-rule-pattern-input",
+				placeholder: this.getCollectionRulePlaceholder(rule.type),
+				value: rule.pattern,
+			});
+			patternInput.addEventListener("change", () => {
+				void (async () => {
+					rule.pattern = patternInput.value.trim();
+					await this.plugin.saveSettings();
+				})();
+			});
 
 			if (rule.mediaScope === "custom") {
-				new Setting(section)
-					.setName("Allowed extensions")
-					.setDesc("Use comma-separated extensions without dots. Example: png, jpg, webp")
-					.addText((text) =>
-						text
-							.setPlaceholder("png, jpg, webp")
-							.setValue(rule.extensions.join(", "))
-							.onChange(async (value) => {
-								rule.extensions = value
-									.split(",")
-									.map((segment) => segment.trim().replace(/^\./, "").toLowerCase())
-									.filter((segment) => /^[a-z0-9]{1,10}$/.test(segment));
-								await this.plugin.saveSettings();
-							})
-					);
+				const extRow = ruleRow.createDiv({ cls: "picbutler-rule-row-extensions" });
+				extRow.createEl("span", { cls: "picbutler-rule-ext-label", text: "Extensions:" });
+				const extInput = extRow.createEl("input", {
+					type: "text",
+					cls: "picbutler-rule-ext-input",
+					placeholder: "png, jpg, webp",
+					value: rule.extensions.join(", "),
+				});
+				extInput.addEventListener("change", () => {
+					void (async () => {
+						rule.extensions = extInput.value
+							.split(",")
+							.map((segment) => segment.trim().replace(/^\./, "").toLowerCase())
+							.filter((segment) => /^[a-z0-9]{1,10}$/.test(segment));
+						await this.plugin.saveSettings();
+					})();
+				});
 			}
 		}
 
-		new Setting(section)
-			.setName("Another collection rule")
-			.setDesc("Add another condition that can route files here.")
-			.addButton((button) =>
-				button.setButtonText("+ Add rule").onClick(async () => {
-					subImageBed.collectionRules.push({ type: "note", pattern: "", mediaScope: "images", extensions: [] });
-					await this.plugin.saveSettings();
-					this.display();
-				})
-			);
+		const addRuleRow = section.createDiv({ cls: "picbutler-rule-add-row" });
+		const addBtn = addRuleRow.createEl("button", {
+			text: "+ Add rule",
+			cls: "mod-cta",
+		});
+		addBtn.addEventListener("click", () => {
+			void (async () => {
+				subImageBed.collectionRules.push({ type: "note", pattern: "", mediaScope: "images", extensions: [] });
+				await this.plugin.saveSettings();
+				this.display();
+			})();
+		});
 	}
 
 	private renderSubImageBedProtection(containerEl: HTMLElement, subImageBed: SubImageBedSettings): void {

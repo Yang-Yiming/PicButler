@@ -527,6 +527,205 @@
     flex-wrap: wrap;
 }
 
+/* Settings section icon */
+.picbutler-settings-section-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    vertical-align: middle;
+    color: var(--interactive-accent);
+}
+
+.picbutler-settings-section-icon svg {
+    width: 16px;
+    height: 16px;
+}
+
+.picbutler-settings-section-title-text {
+    margin: 0;
+    font-size: var(--font-ui-medium);
+    font-weight: 650;
+}
+
+/* Imagebed selector in GUI panel */
+.picbutler-imagebed-selector {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-right: 12px;
+    flex-shrink: 0;
+    font-size: 0.85em;
+    color: var(--text-muted);
+}
+
+.picbutler-imagebed-selector-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--interactive-accent);
+    opacity: 0.8;
+}
+
+.picbutler-imagebed-selector-icon svg {
+    width: 16px;
+    height: 16px;
+}
+
+.picbutler-imagebed-selector select.dropdown {
+    background: var(--background-primary);
+    border: 1px solid var(--background-modifier-border);
+    border-radius: 8px;
+    padding: 4px 8px;
+    color: var(--text-normal);
+    font-size: 0.9em;
+    min-width: 160px;
+    max-width: 220px;
+    cursor: pointer;
+    transition: border-color 0.18s ease;
+}
+
+.picbutler-imagebed-selector select.dropdown:focus {
+    border-color: var(--interactive-accent);
+    outline: none;
+}
+
+/* Sub-imagebed card refinements */
+.picbutler-sub-imagebed-card {
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+    transition: box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+.picbutler-sub-imagebed-card:hover {
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.06);
+    border-color: var(--background-modifier-border-hover);
+}
+
+.picbutler-sub-imagebed-chevron {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-muted);
+    transition: transform 0.18s ease;
+}
+
+.picbutler-sub-imagebed-chevron svg {
+    width: 14px;
+    height: 14px;
+}
+
+.picbutler-sub-imagebed-chevron.is-collapsed {
+    transform: rotate(-90deg);
+}
+
+/* Collection rule row layout */
+.picbutler-rule-row {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px;
+    margin-bottom: 10px;
+    background: color-mix(in srgb, var(--background-secondary) 40%, transparent);
+    border-radius: 10px;
+    border: 1px solid color-mix(in srgb, var(--background-modifier-border) 60%, transparent);
+    transition: border-color 0.18s ease, background-color 0.18s ease;
+}
+
+.picbutler-rule-row:hover {
+    border-color: color-mix(in srgb, var(--interactive-accent) 20%, var(--background-modifier-border));
+    background: color-mix(in srgb, var(--background-secondary) 50%, transparent);
+}
+
+.picbutler-rule-row-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.picbutler-rule-number {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-muted);
+    min-width: 48px;
+    text-transform: uppercase;
+    letter-spacing: 0.02em;
+}
+
+.picbutler-rule-row-header select.dropdown {
+    font-size: 0.85em;
+    padding: 3px 6px;
+    border-radius: 6px;
+}
+
+.picbutler-rule-row-header button {
+    font-size: 0.8em;
+    padding: 3px 10px;
+    margin-left: auto;
+}
+
+.picbutler-rule-row-pattern {
+    width: 100%;
+}
+
+.picbutler-rule-pattern-input {
+    width: 100%;
+    background: var(--background-primary);
+    border: 1px solid var(--background-modifier-border);
+    border-radius: 8px;
+    padding: 6px 10px;
+    color: var(--text-normal);
+    font-size: 0.9em;
+    transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.picbutler-rule-pattern-input:focus {
+    border-color: var(--interactive-accent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--interactive-accent) 18%, transparent);
+    outline: none;
+}
+
+.picbutler-rule-row-extensions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.picbutler-rule-ext-label {
+    font-size: 0.8em;
+    color: var(--text-muted);
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.picbutler-rule-ext-input {
+    flex-grow: 1;
+    background: var(--background-primary);
+    border: 1px solid var(--background-modifier-border);
+    border-radius: 8px;
+    padding: 4px 10px;
+    color: var(--text-normal);
+    font-size: 0.85em;
+    transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.picbutler-rule-ext-input:focus {
+    border-color: var(--interactive-accent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--interactive-accent) 18%, transparent);
+    outline: none;
+}
+
+.picbutler-rule-add-row {
+    margin-top: 6px;
+}
+
+/* Focus states for settings inputs */
+.picbutler-sub-imagebed-card input:focus,
+.picbutler-sub-imagebed-card textarea:focus,
+.picbutler-sub-imagebed-card select:focus {
+    border-color: var(--interactive-accent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--interactive-accent) 18%, transparent);
+}
+
 @media (max-width: 720px) {
     .picbutler-header {
         flex-wrap: wrap;

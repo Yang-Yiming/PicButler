@@ -58,6 +58,7 @@ export class ImageBedView extends ItemView {
 	private selectedFiles = new Set<string>();
 	private expandedGroupIds = new Set<string>();
 	private selectionMode = false;
+	private currentImageBedId: string | null = null;
 
 	constructor(leaf: WorkspaceLeaf, plugin: PicButlerPlugin) {
 		super(leaf);
@@ -69,7 +70,7 @@ export class ImageBedView extends ItemView {
 	}
 
 	getDisplayText(): string {
-		return "Image bed";
+		return `Image bed — ${this.getCurrentImageBedName()}`;
 	}
 
 	getIcon(): string {
@@ -77,15 +78,44 @@ export class ImageBedView extends ItemView {
 	}
 
 	async onOpen(): Promise<void> {
+		this.currentImageBedId = this.plugin.settings.selectedImageBedId;
 		await this.render();
 		this.registerEvent(this.app.vault.on("create", (file) => this.handleFileChange(file)));
 		this.registerEvent(this.app.vault.on("delete", (file) => this.handleFileChange(file)));
 		this.registerEvent(this.app.vault.on("rename", (file) => this.handleFileChange(file)));
 	}
 
+	private getCurrentImageBedPath(): string {
+		if (this.currentImageBedId !== null) {
+			const subImageBed = this.plugin.settings.subImageBeds.find(
+				(item) => item.id === this.currentImageBedId
+			);
+			if (subImageBed?.enabled) {
+				return normalizePath(subImageBed.path);
+			}
+		}
+		return normalizePath(this.plugin.settings.imageBedPath);
+	}
+
+	private getCurrentImageBedName(): string {
+		if (this.currentImageBedId !== null) {
+			const subImageBed = this.plugin.settings.subImageBeds.find(
+				(item) => item.id === this.currentImageBedId
+			);
+			if (subImageBed?.enabled) {
+				return subImageBed.name || "Sub-imagebed";
+			}
+		}
+		return "Main";
+	}
+
+	private getManagedImageBedPaths(): string[] {
+		return this.plugin.managedImageBedPaths;
+	}
+
 	private handleFileChange(file: TAbstractFile): void {
-		const imageBedPath = normalizePath(this.plugin.settings.imageBedPath);
-		if (!file.path.startsWith(imageBedPath)) {
+		const currentPath = this.getCurrentImageBedPath();
+		if (!file.path.startsWith(currentPath)) {
 			return;
 		}
 
@@ -119,6 +149,8 @@ export class ImageBedView extends ItemView {
 			attr: { role: "listbox", "aria-label": "Image bed files" },
 		});
 
+		this.renderImageBedSelector(header);
+
 		const searchInput = header.createEl("input", {
 			type: "text",
 			placeholder: "Search images by name or path...",
@@ -147,6 +179,57 @@ export class ImageBedView extends ItemView {
 		});
 
 		this.updateGrid(grid);
+	}
+
+	private renderImageBedSelector(header: HTMLElement): void {
+		const selectorWrapper = header.createEl("div", { cls: "picbutler-imagebed-selector" });
+		const iconEl = selectorWrapper.createSpan({ cls: "picbutler-imagebed-selector-icon" });
+		setIcon(iconEl, "folder-kanban");
+
+		const select = selectorWrapper.createEl("select", {
+			cls: "dropdown",
+			attr: { "aria-label": "Select image bed" },
+		});
+
+		const mainOption = select.createEl("option", {
+			text: "Main image bed",
+			value: "",
+		});
+		mainOption.selected = this.currentImageBedId === null;
+
+		for (const subImageBed of this.plugin.settings.subImageBeds) {
+			if (!subImageBed.enabled) {
+				continue;
+			}
+			const option = select.createEl("option", {
+				text: `${subImageBed.name} — ${subImageBed.path}`,
+				value: subImageBed.id,
+			});
+			option.selected = this.currentImageBedId === subImageBed.id;
+		}
+
+		select.addEventListener("change", () => {
+			const value = select.value;
+			this.currentImageBedId = value.length > 0 ? value : null;
+			this.plugin.settings.selectedImageBedId = this.currentImageBedId;
+			void this.plugin.saveSettings();
+
+			const grid = this.containerEl.querySelector(".picbutler-image-grid");
+			if (grid instanceof HTMLElement) {
+				this.updateGrid(grid);
+			}
+			this.updateViewTitle();
+		});
+	}
+
+	private updateViewTitle(): void {
+		const leaf = this.leaf;
+		if (leaf) {
+			void leaf.setViewState({
+				type: this.getViewType(),
+				state: leaf.view.getState(),
+			});
+		}
 	}
 
 	private createActionButton(
@@ -218,11 +301,15 @@ export class ImageBedView extends ItemView {
 
 	private updateGrid(grid: HTMLElement): void {
 		grid.empty();
-		const imageBedPath = normalizePath(this.plugin.settings.imageBedPath);
+		const imageBedPath = this.getCurrentImageBedPath();
 		const folder = this.app.vault.getAbstractFileByPath(imageBedPath);
+		const imageBedName = this.getCurrentImageBedName();
 
 		if (!(folder instanceof TFolder)) {
-			grid.createEl("div", { text: "Image bed folder not found.", cls: "picbutler-empty-state" });
+			grid.createEl("div", {
+				text: `${imageBedName} folder not found.`,
+				cls: "picbutler-empty-state",
+			});
 			return;
 		}
 
@@ -231,12 +318,14 @@ export class ImageBedView extends ItemView {
 
 		if (this.searchQuery) {
 			const query = this.searchQuery.toLowerCase();
-			files = files.filter((file) => file.name.toLowerCase().includes(query) || file.path.toLowerCase().includes(query));
+			files = files.filter(
+				(file) => file.name.toLowerCase().includes(query) || file.path.toLowerCase().includes(query)
+			);
 		}
 
 		if (files.length === 0) {
 			grid.createEl("div", {
-				text: this.searchQuery ? "No matching images found." : "No images found.",
+				text: this.searchQuery ? "No matching images found." : `No images found in ${imageBedName}.`,
 				cls: "picbutler-empty-state",
 			});
 			return;
