@@ -270,7 +270,11 @@ export class PicButlerSettingTab extends PluginSettingTab {
 
 	private renderSubImageBedSettings(containerEl: HTMLElement, subImageBed: SubImageBedSettings): void {
 		const section = containerEl.createDiv({ cls: "picbutler-sub-imagebed-card" });
+		if (!subImageBed.enabled) {
+			section.addClass("is-disabled");
+		}
 		const summary = this.getSubImageBedSummary(subImageBed);
+		const ruleCount = this.getActiveCollectionRuleCount(subImageBed);
 
 		const headerSetting = new Setting(section)
 			.setName(subImageBed.name || "Sub-imagebed")
@@ -301,6 +305,24 @@ export class PicButlerSettingTab extends PluginSettingTab {
 		});
 		setIcon(chevron, "chevron-down");
 		headerSetting.infoEl.addClass("picbutler-sub-imagebed-header-info");
+
+		// Inline badges inside header info
+		const badgeRow = headerSetting.infoEl.createDiv({ cls: "picbutler-sub-imagebed-header-badges" });
+		badgeRow.createSpan({
+			text: subImageBed.enabled ? "Enabled" : "Disabled",
+			cls: `picbutler-sub-imagebed-header-badge ${subImageBed.enabled ? "is-enabled" : "is-disabled"}`,
+		});
+		badgeRow.createSpan({
+			text: `${ruleCount} rule${ruleCount === 1 ? "" : "s"}`,
+			cls: "picbutler-sub-imagebed-header-badge",
+		});
+		if (subImageBed.protectedPatterns.length > 0) {
+			badgeRow.createSpan({
+				text: `${subImageBed.protectedPatterns.length} protected`,
+				cls: "picbutler-sub-imagebed-header-badge",
+			});
+		}
+
 		headerSetting.settingEl.addEventListener("click", (event) => {
 			const target = event.target;
 			if (!(target instanceof HTMLElement)) {
@@ -312,24 +334,9 @@ export class PicButlerSettingTab extends PluginSettingTab {
 			void this.toggleSubImageBedCollapsed(subImageBed);
 		});
 
-		const badges = section.createDiv({ cls: "picbutler-sub-imagebed-badges" });
-		badges.createSpan({
-			text: subImageBed.enabled ? "Enabled" : "Disabled",
-			cls: `picbutler-sub-imagebed-badge ${subImageBed.enabled ? "is-enabled" : "is-disabled"}`,
-		});
-		badges.createSpan({
-			text: `${this.getActiveCollectionRuleCount(subImageBed)} collection rule(s)`,
-			cls: "picbutler-sub-imagebed-badge",
-		});
-		badges.createSpan({
-			text: `${subImageBed.protectedPatterns.length} protected pattern(s)`,
-			cls: "picbutler-sub-imagebed-badge",
-		});
-
 		const content = section.createDiv({
 			cls: `picbutler-sub-imagebed-card-content${subImageBed.collapsed ? " is-collapsed" : ""}`,
 		});
-		content.appendChild(badges);
 
 		const body = content.createDiv({
 			cls: "picbutler-sub-imagebed-card-body",
@@ -341,59 +348,67 @@ export class PicButlerSettingTab extends PluginSettingTab {
 
 	private renderSubImageBedBasics(containerEl: HTMLElement, subImageBed: SubImageBedSettings): void {
 		const section = containerEl.createDiv({ cls: "picbutler-sub-imagebed-panel" });
-		section.createEl("h4", { text: "Destination" });
+		new Setting(section).setName("Destination").setHeading();
 
-		new Setting(section)
-			.setName("Name")
-			.setDesc("Used only to identify this sub-imagebed in settings.")
-			.addText((text) =>
-				text
-					.setPlaceholder("For example: Papers")
-					.setValue(subImageBed.name)
-					.onChange(async (value) => {
-						subImageBed.name = value.trim();
-						await this.plugin.saveSettings();
-					})
-			);
+		const fields = section.createDiv({ cls: "picbutler-sub-imagebed-fields" });
 
-		new Setting(section)
-			.setName("Path")
-			.setDesc("Files routed to this sub-imagebed are stored here. Press Enter or leave the field to save.")
-			.addText((text) => {
-				new FolderSuggest(this.app, text.inputEl);
-				let draftValue = subImageBed.path;
-				const commitValue = async () => {
-					const validated = validateImageBedPath(draftValue);
-					if (validated !== draftValue.trim()) {
-						new Notice(`Sub-imagebed path cannot contain '..' or be absolute. Reset to '${validated}'.`);
-					}
-					subImageBed.path = validated;
-					text.setValue(validated);
-					await this.plugin.saveSettings();
-					this.display();
-				};
-				text
-					.setPlaceholder("For example: Papers/_assets")
-					.setValue(subImageBed.path)
-					.onChange((value) => {
-						draftValue = value;
-					});
-				text.inputEl.addEventListener("blur", () => {
-					void commitValue();
-				});
-				text.inputEl.addEventListener("keydown", (event) => {
-					if (event.key === "Enter") {
-						event.preventDefault();
-						void commitValue();
-					}
-				});
-			});
+		// Name field
+		const nameField = fields.createDiv({ cls: "picbutler-sub-imagebed-field" });
+		nameField.createEl("label", { text: "Name", cls: "picbutler-sub-imagebed-field-label" });
+		nameField.createEl("span", { text: "Used to identify this sub-imagebed in settings.", cls: "picbutler-sub-imagebed-field-desc" });
+		const nameInput = nameField.createEl("input", {
+			type: "text",
+			cls: "picbutler-sub-imagebed-field-input",
+			placeholder: "For example: Papers",
+			value: subImageBed.name,
+		});
+		nameInput.addEventListener("change", () => {
+			void (async () => {
+				subImageBed.name = nameInput.value.trim();
+				await this.plugin.saveSettings();
+			})();
+		});
+
+		// Path field
+		const pathField = fields.createDiv({ cls: "picbutler-sub-imagebed-field" });
+		pathField.createEl("label", { text: "Path", cls: "picbutler-sub-imagebed-field-label" });
+		pathField.createEl("span", { text: "Files routed here are stored in this folder.", cls: "picbutler-sub-imagebed-field-desc" });
+		const pathInput = pathField.createEl("input", {
+			type: "text",
+			cls: "picbutler-sub-imagebed-field-input",
+			placeholder: "For example: Papers/_assets",
+			value: subImageBed.path,
+		});
+		new FolderSuggest(this.app, pathInput);
+		let draftPath = subImageBed.path;
+		pathInput.addEventListener("input", () => {
+			draftPath = pathInput.value;
+		});
+		const commitPath = async () => {
+			const validated = validateImageBedPath(draftPath);
+			if (validated !== draftPath.trim()) {
+				new Notice(`Sub-imagebed path cannot contain '..' or be absolute. Reset to '${validated}'.`);
+			}
+			subImageBed.path = validated;
+			pathInput.value = validated;
+			await this.plugin.saveSettings();
+			this.display();
+		};
+		pathInput.addEventListener("blur", () => {
+			void commitPath();
+		});
+		pathInput.addEventListener("keydown", (event) => {
+			if (event.key === "Enter") {
+				event.preventDefault();
+				void commitPath();
+			}
+		});
 	}
 
 	private renderSubImageBedCollectionRules(containerEl: HTMLElement, subImageBed: SubImageBedSettings): void {
 		const section = containerEl.createDiv({ cls: "picbutler-sub-imagebed-panel" });
 		const header = section.createDiv({ cls: "picbutler-sub-imagebed-panel-header" });
-		header.createEl("h4", { text: "Collect files" });
+		new Setting(header).setName("Collect files").setHeading();
 		header.createEl("span", {
 			text: "Rules are checked top to bottom. Any match routes into this sub-imagebed, and each rule can limit which media it applies to.",
 		});
@@ -401,10 +416,29 @@ export class PicButlerSettingTab extends PluginSettingTab {
 		for (const [index, rule] of subImageBed.collectionRules.entries()) {
 			const ruleRow = section.createDiv({ cls: "picbutler-rule-row" });
 
-			const topRow = ruleRow.createDiv({ cls: "picbutler-rule-row-header" });
-			topRow.createEl("span", { cls: "picbutler-rule-number", text: `Rule ${index + 1}` });
+			// Rule header: number + remove
+			const ruleHeader = ruleRow.createDiv({ cls: "picbutler-rule-header" });
+			ruleHeader.createEl("span", { cls: "picbutler-rule-number", text: `Rule ${index + 1}` });
+			const removeBtn = ruleHeader.createEl("button", {
+				cls: "picbutler-rule-remove",
+				attr: { "aria-label": "Remove rule" },
+			});
+			setIcon(removeBtn, "trash-2");
+			removeBtn.disabled = subImageBed.collectionRules.length <= 1;
+			removeBtn.addEventListener("click", () => {
+				void (async () => {
+					subImageBed.collectionRules.splice(index, 1);
+					await this.plugin.saveSettings();
+					this.display();
+				})();
+			});
 
-			const matchSelect = topRow.createEl("select", { cls: "dropdown" });
+			// Config row: match type + media scope
+			const configRow = ruleRow.createDiv({ cls: "picbutler-rule-config" });
+
+			const matchWrapper = configRow.createDiv({ cls: "picbutler-rule-select-wrapper" });
+			matchWrapper.createEl("label", { text: "Match", cls: "picbutler-rule-select-label" });
+			const matchSelect = matchWrapper.createEl("select", { cls: "dropdown" });
 			for (const [value, label] of Object.entries(SUB_IMAGE_BED_MATCHER_LABELS)) {
 				matchSelect.createEl("option", { text: label, value });
 			}
@@ -417,7 +451,9 @@ export class PicButlerSettingTab extends PluginSettingTab {
 				})();
 			});
 
-			const scopeSelect = topRow.createEl("select", { cls: "dropdown" });
+			const scopeWrapper = configRow.createDiv({ cls: "picbutler-rule-select-wrapper" });
+			scopeWrapper.createEl("label", { text: "Media", cls: "picbutler-rule-select-label" });
+			const scopeSelect = scopeWrapper.createEl("select", { cls: "dropdown" });
 			for (const [value, label] of Object.entries(SUB_IMAGE_BED_MEDIA_SCOPE_LABELS)) {
 				scopeSelect.createEl("option", { text: label, value });
 			}
@@ -433,20 +469,8 @@ export class PicButlerSettingTab extends PluginSettingTab {
 				})();
 			});
 
-			const removeBtn = topRow.createEl("button", {
-				text: "Remove",
-				cls: "mod-warning",
-			});
-			removeBtn.disabled = subImageBed.collectionRules.length <= 1;
-			removeBtn.addEventListener("click", () => {
-				void (async () => {
-					subImageBed.collectionRules.splice(index, 1);
-					await this.plugin.saveSettings();
-					this.display();
-				})();
-			});
-
-			const patternRow = ruleRow.createDiv({ cls: "picbutler-rule-row-pattern" });
+			// Pattern row
+			const patternRow = ruleRow.createDiv({ cls: "picbutler-rule-pattern" });
 			const patternInput = patternRow.createEl("input", {
 				type: "text",
 				cls: "picbutler-rule-pattern-input",
@@ -461,8 +485,8 @@ export class PicButlerSettingTab extends PluginSettingTab {
 			});
 
 			if (rule.mediaScope === "custom") {
-				const extRow = ruleRow.createDiv({ cls: "picbutler-rule-row-extensions" });
-				extRow.createEl("span", { cls: "picbutler-rule-ext-label", text: "Extensions:" });
+				const extRow = ruleRow.createDiv({ cls: "picbutler-rule-extensions" });
+				extRow.createEl("span", { cls: "picbutler-rule-ext-label", text: "Extensions" });
 				const extInput = extRow.createEl("input", {
 					type: "text",
 					cls: "picbutler-rule-ext-input",
@@ -498,32 +522,34 @@ export class PicButlerSettingTab extends PluginSettingTab {
 	private renderSubImageBedProtection(containerEl: HTMLElement, subImageBed: SubImageBedSettings): void {
 		const section = containerEl.createDiv({ cls: "picbutler-sub-imagebed-panel" });
 		const header = section.createDiv({ cls: "picbutler-sub-imagebed-panel-header" });
-		header.createEl("h4", { text: "Protection" });
+		new Setting(header).setName("Protection").setHeading();
 		header.createEl("span", {
 			text: "Optional patterns that should be ignored before this sub-imagebed collects files.",
 		});
 
-		new Setting(section)
-			.setName("Protected file patterns")
-			.setDesc("Use comma-separated file path patterns.")
-			.addText((text) =>
-				text
-					.setPlaceholder("For example: Papers/Templates/**")
-					.setValue(subImageBed.protectedPatterns.join(", "))
-					.onChange(async (value) => {
-						subImageBed.protectedPatterns = value
-							.split(",")
-							.map((segment) => segment.trim())
-							.filter((segment) => segment.length > 0);
-						await this.plugin.saveSettings();
-					})
-			);
+		const fields = section.createDiv({ cls: "picbutler-sub-imagebed-fields" });
+		const patternField = fields.createDiv({ cls: "picbutler-sub-imagebed-field" });
+		patternField.createEl("label", { text: "Protected file patterns", cls: "picbutler-sub-imagebed-field-label" });
+		patternField.createEl("span", { text: "Use comma-separated file path patterns.", cls: "picbutler-sub-imagebed-field-desc" });
+		const patternInput = patternField.createEl("input", {
+			type: "text",
+			cls: "picbutler-sub-imagebed-field-input",
+			placeholder: "For example: Papers/Templates/**",
+			value: subImageBed.protectedPatterns.join(", "),
+		});
+		patternInput.addEventListener("change", () => {
+			void (async () => {
+				subImageBed.protectedPatterns = patternInput.value
+					.split(",")
+					.map((segment) => segment.trim())
+					.filter((segment) => segment.length > 0);
+				await this.plugin.saveSettings();
+			})();
+		});
 	}
 
 	private getSubImageBedSummary(subImageBed: SubImageBedSettings): string {
-		const path = subImageBed.path.trim() || "No path set";
-		const ruleCount = this.getActiveCollectionRuleCount(subImageBed);
-		return `${path} · ${ruleCount === 0 ? "No active collection rules" : `${ruleCount} active collection rule(s)`}`;
+		return subImageBed.path.trim() || "No path set";
 	}
 
 	private async toggleSubImageBedCollapsed(subImageBed: SubImageBedSettings): Promise<void> {

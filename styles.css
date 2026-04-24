@@ -384,26 +384,39 @@
 .picbutler-sub-imagebed-list {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 12px;
     margin-top: 12px;
 }
 
+/* Card */
 .picbutler-sub-imagebed-card {
     border: 1px solid var(--background-modifier-border);
-    border-radius: 12px;
-    padding: 8px 14px 12px;
+    border-radius: 14px;
+    padding: 0;
     background: var(--background-primary);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+    transition: box-shadow 0.2s ease, border-color 0.2s ease, opacity 0.2s ease;
+    overflow: hidden;
 }
 
+.picbutler-sub-imagebed-card:hover {
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.05);
+    border-color: var(--background-modifier-border-hover);
+}
+
+.picbutler-sub-imagebed-card.is-disabled {
+    opacity: 0.65;
+}
+
+/* Card header */
 .picbutler-sub-imagebed-card-header {
     margin-bottom: 0;
 }
 
 .picbutler-sub-imagebed-card-header.setting-item {
     border-top: 0;
-    padding-top: 0;
-    padding-bottom: 8px;
-    border-radius: 10px;
+    padding: 12px 16px;
+    border-radius: 0;
     transition: background-color 0.14s ease;
 }
 
@@ -417,58 +430,73 @@
 
 .picbutler-sub-imagebed-header-info {
     cursor: inherit;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
 }
 
 .picbutler-sub-imagebed-title {
     display: inline-flex;
     align-items: center;
     gap: 8px;
+    font-weight: 650;
+    font-size: var(--font-ui-medium);
 }
 
 .picbutler-sub-imagebed-chevron {
-    font-size: 12px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     color: var(--text-muted);
-    transition: transform 0.18s ease;
+    transition: transform 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.picbutler-sub-imagebed-chevron svg {
+    width: 14px;
+    height: 14px;
 }
 
 .picbutler-sub-imagebed-chevron.is-collapsed {
     transform: rotate(-90deg);
 }
 
-.picbutler-sub-imagebed-badges {
+/* Header badges */
+.picbutler-sub-imagebed-header-badges {
     display: flex;
     flex-wrap: wrap;
-    gap: 8px;
-    margin: 0 0 8px;
+    align-items: center;
+    gap: 6px;
 }
 
-.picbutler-sub-imagebed-badge {
+.picbutler-sub-imagebed-header-badge {
     display: inline-flex;
     align-items: center;
-    min-height: 22px;
+    min-height: 20px;
     padding: 0 8px;
-    border-radius: 8px;
-    font-size: 11px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 500;
+    letter-spacing: 0.01em;
     color: var(--text-muted);
     background: var(--background-secondary);
     border: 1px solid var(--background-modifier-border);
+    transition: background-color 0.18s ease, border-color 0.18s ease;
 }
 
-.picbutler-sub-imagebed-badge.is-enabled {
+.picbutler-sub-imagebed-header-badge.is-enabled {
     color: var(--interactive-accent);
-    background: color-mix(in srgb, var(--interactive-accent) 8%, var(--background-secondary));
-    border-color: color-mix(in srgb, var(--interactive-accent) 24%, var(--background-modifier-border));
+    background: color-mix(in srgb, var(--interactive-accent) 10%, var(--background-secondary));
+    border-color: color-mix(in srgb, var(--interactive-accent) 28%, var(--background-modifier-border));
 }
 
-.picbutler-sub-imagebed-badge.is-disabled {
-    opacity: 0.75;
+.picbutler-sub-imagebed-header-badge.is-disabled {
+    opacity: 0.7;
 }
 
+/* Card content */
 .picbutler-sub-imagebed-card-content {
-    margin: 6px 0 0 14px;
-    padding: 10px 0 0 14px;
     border-top: 1px solid var(--background-modifier-border);
-    border-left: 1px solid color-mix(in srgb, var(--background-modifier-border) 72%, transparent);
+    padding: 14px 16px 16px;
 }
 
 .picbutler-sub-imagebed-card-content.is-collapsed {
@@ -476,30 +504,41 @@
 }
 
 .picbutler-sub-imagebed-card-body {
-    display: grid;
-    gap: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
 }
 
+/* Panel */
 .picbutler-sub-imagebed-panel {
-    padding: 0;
-    border-radius: 0;
-    background: transparent;
-    border: 0;
+    padding: 14px;
+    border-radius: 12px;
+    background: color-mix(in srgb, var(--background-secondary) 30%, transparent);
+    border: 1px solid color-mix(in srgb, var(--background-modifier-border) 55%, transparent);
 }
 
-.picbutler-sub-imagebed-panel > h4,
-.picbutler-sub-imagebed-panel-header h4 {
+.picbutler-sub-imagebed-panel .setting-item-heading {
+    padding: 0;
     margin: 0;
+    border: none;
+}
+
+.picbutler-sub-imagebed-panel .setting-item-heading .setting-item-name {
     font-size: var(--font-ui-small);
     font-weight: 650;
+    color: var(--text-normal);
+}
+
+/* When heading is directly inside panel (not inside panel-header) */
+.picbutler-sub-imagebed-panel > .setting-item-heading {
+    margin-bottom: 10px;
 }
 
 .picbutler-sub-imagebed-panel-header {
     display: flex;
     flex-direction: column;
     gap: 4px;
-    margin: 0 0 4px;
-    padding: 2px 0 0;
+    margin: 0 0 12px;
 }
 
 .picbutler-sub-imagebed-panel-header span {
@@ -508,23 +547,202 @@
     line-height: 1.45;
 }
 
-.picbutler-sub-imagebed-panel .setting-item {
-    padding-left: 12px;
-    padding-right: 12px;
-    padding-top: 12px;
-    padding-bottom: 12px;
+/* Fields */
+.picbutler-sub-imagebed-fields {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+
+.picbutler-sub-imagebed-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.picbutler-sub-imagebed-field-label {
+    font-size: var(--font-ui-small);
+    font-weight: 600;
+    color: var(--text-normal);
+}
+
+.picbutler-sub-imagebed-field-desc {
+    font-size: var(--font-ui-smaller);
+    color: var(--text-muted);
+    line-height: 1.4;
+}
+
+.picbutler-sub-imagebed-field-input {
+    width: 100%;
+    margin-top: 2px;
+    background: var(--background-primary);
+    border: 1px solid var(--background-modifier-border);
+    border-radius: 8px;
+    padding: 7px 10px;
+    color: var(--text-normal);
+    font-size: var(--font-ui-small);
+    transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.picbutler-sub-imagebed-field-input:focus {
+    border-color: var(--interactive-accent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--interactive-accent) 16%, transparent);
+    outline: none;
+}
+
+/* Rule row */
+.picbutler-rule-row {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px;
+    margin-bottom: 10px;
+    background: var(--background-primary);
     border-radius: 10px;
-    background: color-mix(in srgb, var(--background-secondary) 44%, transparent);
+    border: 1px solid color-mix(in srgb, var(--background-modifier-border) 55%, transparent);
+    transition: border-color 0.18s ease, box-shadow 0.18s ease, transform 0.18s ease;
 }
 
-.picbutler-sub-imagebed-panel .setting-item:first-of-type {
-    border-top: 0;
-    padding-top: 8px;
+.picbutler-rule-row:hover {
+    border-color: color-mix(in srgb, var(--interactive-accent) 22%, var(--background-modifier-border));
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
+    transform: translateY(-1px);
 }
 
-.picbutler-sub-imagebed-panel .setting-item-control {
-    gap: 8px;
-    flex-wrap: wrap;
+.picbutler-rule-row:last-child {
+    margin-bottom: 0;
+}
+
+/* Rule header */
+.picbutler-rule-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+
+.picbutler-rule-number {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
+
+.picbutler-rule-remove {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border-radius: 6px;
+    border: none;
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+    transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.picbutler-rule-remove:hover:not(:disabled) {
+    background: var(--background-modifier-error);
+    color: var(--text-on-accent);
+}
+
+.picbutler-rule-remove:disabled {
+    opacity: 0.3;
+    cursor: not-allowed;
+}
+
+.picbutler-rule-remove svg {
+    width: 13px;
+    height: 13px;
+}
+
+/* Rule config */
+.picbutler-rule-config {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+}
+
+.picbutler-rule-select-wrapper {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.picbutler-rule-select-label {
+    font-size: 10.5px;
+    font-weight: 600;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+}
+
+.picbutler-rule-select-wrapper select.dropdown {
+    font-size: var(--font-ui-smaller);
+    padding: 4px 8px;
+    border-radius: 6px;
+    width: 100%;
+}
+
+/* Pattern input */
+.picbutler-rule-pattern {
+    width: 100%;
+}
+
+.picbutler-rule-pattern-input {
+    width: 100%;
+    background: var(--background-primary);
+    border: 1px solid var(--background-modifier-border);
+    border-radius: 8px;
+    padding: 7px 10px;
+    color: var(--text-normal);
+    font-size: var(--font-ui-small);
+    transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.picbutler-rule-pattern-input:focus {
+    border-color: var(--interactive-accent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--interactive-accent) 16%, transparent);
+    outline: none;
+}
+
+/* Extensions row */
+.picbutler-rule-extensions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.picbutler-rule-ext-label {
+    font-size: var(--font-ui-smaller);
+    font-weight: 600;
+    color: var(--text-muted);
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.picbutler-rule-ext-input {
+    flex-grow: 1;
+    background: var(--background-primary);
+    border: 1px solid var(--background-modifier-border);
+    border-radius: 8px;
+    padding: 5px 10px;
+    color: var(--text-normal);
+    font-size: var(--font-ui-smaller);
+    transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.picbutler-rule-ext-input:focus {
+    border-color: var(--interactive-accent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--interactive-accent) 16%, transparent);
+    outline: none;
+}
+
+/* Add rule button */
+.picbutler-rule-add-row {
+    margin-top: 8px;
 }
 
 /* Settings section icon */
@@ -589,141 +807,12 @@
     outline: none;
 }
 
-/* Sub-imagebed card refinements */
-.picbutler-sub-imagebed-card {
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
-    transition: box-shadow 0.2s ease, border-color 0.2s ease;
-}
-
-.picbutler-sub-imagebed-card:hover {
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.06);
-    border-color: var(--background-modifier-border-hover);
-}
-
-.picbutler-sub-imagebed-chevron {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    color: var(--text-muted);
-    transition: transform 0.18s ease;
-}
-
-.picbutler-sub-imagebed-chevron svg {
-    width: 14px;
-    height: 14px;
-}
-
-.picbutler-sub-imagebed-chevron.is-collapsed {
-    transform: rotate(-90deg);
-}
-
-/* Collection rule row layout */
-.picbutler-rule-row {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    padding: 12px;
-    margin-bottom: 10px;
-    background: color-mix(in srgb, var(--background-secondary) 40%, transparent);
-    border-radius: 10px;
-    border: 1px solid color-mix(in srgb, var(--background-modifier-border) 60%, transparent);
-    transition: border-color 0.18s ease, background-color 0.18s ease;
-}
-
-.picbutler-rule-row:hover {
-    border-color: color-mix(in srgb, var(--interactive-accent) 20%, var(--background-modifier-border));
-    background: color-mix(in srgb, var(--background-secondary) 50%, transparent);
-}
-
-.picbutler-rule-row-header {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
-}
-
-.picbutler-rule-number {
-    font-size: 11px;
-    font-weight: 600;
-    color: var(--text-muted);
-    min-width: 48px;
-    text-transform: uppercase;
-    letter-spacing: 0.02em;
-}
-
-.picbutler-rule-row-header select.dropdown {
-    font-size: 0.85em;
-    padding: 3px 6px;
-    border-radius: 6px;
-}
-
-.picbutler-rule-row-header button {
-    font-size: 0.8em;
-    padding: 3px 10px;
-    margin-left: auto;
-}
-
-.picbutler-rule-row-pattern {
-    width: 100%;
-}
-
-.picbutler-rule-pattern-input {
-    width: 100%;
-    background: var(--background-primary);
-    border: 1px solid var(--background-modifier-border);
-    border-radius: 8px;
-    padding: 6px 10px;
-    color: var(--text-normal);
-    font-size: 0.9em;
-    transition: border-color 0.18s ease, box-shadow 0.18s ease;
-}
-
-.picbutler-rule-pattern-input:focus {
-    border-color: var(--interactive-accent);
-    box-shadow: 0 0 0 2px color-mix(in srgb, var(--interactive-accent) 18%, transparent);
-    outline: none;
-}
-
-.picbutler-rule-row-extensions {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-}
-
-.picbutler-rule-ext-label {
-    font-size: 0.8em;
-    color: var(--text-muted);
-    white-space: nowrap;
-    flex-shrink: 0;
-}
-
-.picbutler-rule-ext-input {
-    flex-grow: 1;
-    background: var(--background-primary);
-    border: 1px solid var(--background-modifier-border);
-    border-radius: 8px;
-    padding: 4px 10px;
-    color: var(--text-normal);
-    font-size: 0.85em;
-    transition: border-color 0.18s ease, box-shadow 0.18s ease;
-}
-
-.picbutler-rule-ext-input:focus {
-    border-color: var(--interactive-accent);
-    box-shadow: 0 0 0 2px color-mix(in srgb, var(--interactive-accent) 18%, transparent);
-    outline: none;
-}
-
-.picbutler-rule-add-row {
-    margin-top: 6px;
-}
-
-/* Focus states for settings inputs */
+/* Global focus states for sub-imagebed inputs */
 .picbutler-sub-imagebed-card input:focus,
 .picbutler-sub-imagebed-card textarea:focus,
 .picbutler-sub-imagebed-card select:focus {
     border-color: var(--interactive-accent);
-    box-shadow: 0 0 0 2px color-mix(in srgb, var(--interactive-accent) 18%, transparent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--interactive-accent) 16%, transparent);
 }
 
 @media (max-width: 720px) {
@@ -754,5 +843,9 @@
 
     .picbutler-sub-imagebed-add {
         width: 100%;
+    }
+
+    .picbutler-rule-config {
+        grid-template-columns: 1fr;
     }
 }
