@@ -141,7 +141,7 @@ export class PicButlerSettingTab extends PluginSettingTab {
 
 		new Setting(containerEl)
 			.setName("Protected file patterns")
-			.setDesc("Use comma-separated glob patterns for files that PicButler should never move, reorganize, or delete.")
+			.setDesc("Use comma-separated glob patterns for files that picbutler should never move, reorganize, or delete.")
 			.addText((text) =>
 				text
 					.setPlaceholder("For example: archive/**, templates/**")
@@ -258,7 +258,7 @@ export class PicButlerSettingTab extends PluginSettingTab {
 		});
 
 		const addButton = header.createEl("button", {
-			text: "+ Add sub-imagebed",
+			text: "+ add sub-imagebed",
 			cls: "mod-cta picbutler-sub-imagebed-add",
 		});
 		addButton.addEventListener("click", () => {
@@ -520,7 +520,7 @@ export class PicButlerSettingTab extends PluginSettingTab {
 
 		const addRuleRow = section.createDiv({ cls: "picbutler-rule-add-row" });
 		const addBtn = addRuleRow.createEl("button", {
-			text: "+ Add rule",
+			text: "+ add rule",
 			cls: "mod-cta",
 		});
 		addBtn.addEventListener("click", () => {
