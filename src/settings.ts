@@ -62,6 +62,11 @@ export class PicButlerSettingTab extends PluginSettingTab {
 
 	display(): void {
 		const { containerEl } = this;
+		// Prevent auto-focus of select elements when rebuilding the DOM
+		const activeEl = document.activeElement;
+		if (activeEl instanceof HTMLElement && containerEl.contains(activeEl)) {
+			activeEl.blur();
+		}
 		containerEl.empty();
 
 		new Setting(containerEl).setName("Media").setHeading();
@@ -230,6 +235,14 @@ export class PicButlerSettingTab extends PluginSettingTab {
 						await this.plugin.saveSettings();
 					})
 			);
+
+		// Prevent auto-focus that triggers suggestion popups or dropdowns on initial open
+		setTimeout(() => {
+			const activeEl = document.activeElement;
+			if (activeEl instanceof HTMLElement && containerEl.contains(activeEl)) {
+				activeEl.blur();
+			}
+		}, 0);
 	}
 
 	private renderSubImageBedsSection(containerEl: HTMLElement): void {
