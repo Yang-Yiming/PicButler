@@ -21,6 +21,8 @@ import { validateImageBedPath, validateNamingRule } from "./utils/validation";
 
 export const VIEW_TYPE_IMAGE_BED = "picbutler-image-bed-view";
 
+const PASTE_CAPTURE_WINDOW_MS = 3000;
+
 export default class PicButlerPlugin extends Plugin {
 	settings!: PicButlerSettings;
 	organizer!: FileOrganizer;
@@ -32,6 +34,7 @@ export default class PicButlerPlugin extends Plugin {
 	private isActive = false;
 	private pendingPasteFiles: TFile[] = [];
 	private pasteDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+	private lastPasteTimestamp = 0;
 
 	private static isSettingsData(value: unknown): value is Partial<PicButlerSettings> {
 		return typeof value === "object" && value !== null;
@@ -253,6 +256,9 @@ export default class PicButlerPlugin extends Plugin {
 				if (!this.settings.autoProcessPasted) {
 					return;
 				}
+				if (!this.isWithinPasteWindow()) {
+					return;
+				}
 				if (!(file instanceof TFile) || !this.organizer.isAllowed(file)) {
 					return;
 				}
@@ -272,6 +278,10 @@ export default class PicButlerPlugin extends Plugin {
 				}, 600);
 			})
 		);
+
+		this.registerDomEvent(document, "paste", () => {
+			this.lastPasteTimestamp = Date.now();
+		});
 	}
 
 	onunload(): void {
@@ -281,6 +291,7 @@ export default class PicButlerPlugin extends Plugin {
 			this.pasteDebounceTimer = null;
 		}
 		this.pendingPasteFiles = [];
+		this.lastPasteTimestamp = 0;
 	}
 
 	async loadSettings(): Promise<void> {
@@ -417,6 +428,10 @@ export default class PicButlerPlugin extends Plugin {
 		}
 
 		await this.organizer.organizeFiles(linkedFiles, activeView.file, editor);
+	}
+
+	private isWithinPasteWindow(): boolean {
+		return Date.now() - this.lastPasteTimestamp <= PASTE_CAPTURE_WINDOW_MS;
 	}
 
 	private async organizeFilesFromMenu(mediaFiles: TFile[]): Promise<void> {

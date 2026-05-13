@@ -69,7 +69,6 @@ export class PicButlerSettingTab extends PluginSettingTab {
 		}
 		containerEl.empty();
 
-		new Setting(containerEl).setName("Media").setHeading();
 		new Setting(containerEl).setName("Organization").setHeading();
 
 		new Setting(containerEl)
@@ -107,17 +106,29 @@ export class PicButlerSettingTab extends PluginSettingTab {
 						this.plugin.settings.namingRule = validated;
 						await this.plugin.saveSettings();
 					})
-			);
+				);
+
+		new Setting(containerEl).setName("Automation").setHeading();
 
 		new Setting(containerEl)
-			.setName("Auto-process pasted images")
-			.setDesc("Automatically rename and move images when they are pasted into a note.")
+			.setName("Move pasted images automatically")
+			.setDesc(
+				"Only move files that are created right after you paste into the active note. Existing project attachments stay in place unless you run a command."
+			)
 			.addToggle((toggle) =>
 				toggle.setValue(this.plugin.settings.autoProcessPasted).onChange(async (value) => {
 					this.plugin.settings.autoProcessPasted = value;
 					await this.plugin.saveSettings();
 				})
 			);
+
+		new Setting(containerEl)
+			.setName("Organize existing attachments manually")
+			.setDesc(
+				"Use the command 'Organize all attachments in current note' when you want to move attachments that are already linked in a note."
+			);
+
+		new Setting(containerEl).setName("Media").setHeading();
 
 		new Setting(containerEl)
 			.setName("Allowed extensions")
