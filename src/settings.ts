@@ -125,7 +125,7 @@ export class PicButlerSettingTab extends PluginSettingTab {
 		new Setting(containerEl)
 			.setName("Organize existing attachments manually")
 			.setDesc(
-				"Use the command 'Organize all attachments in current note' when you want to move attachments that are already linked in a note."
+				"Run the 'organize all attachments in current note' command from the command palette to move attachments that are already linked in a note."
 			);
 
 		new Setting(containerEl).setName("Media").setHeading();
