@@ -12,14 +12,14 @@ import {
 import PicButlerPlugin, { VIEW_TYPE_IMAGE_BED } from "../main";
 import { ConfirmationModal } from "./confirmation-modal";
 import {
+	filterImageBedSections,
 	formatDate,
 	formatFileSize,
 	getFileIconName,
 	getLatestMtime,
 	groupImageBedFiles,
-	ImageBedGroup,
+	ImageBedStack,
 	ImageBedViewMode,
-	splitImageBedSections,
 } from "./image-bed/media";
 import {
 	animateStackReflow,
@@ -27,7 +27,9 @@ import {
 	captureStackRects,
 	clearStackPreview,
 	configureStackPreview,
+	getExpandedStackSpan,
 	prefersReducedMotion,
+	resolveStackToggle,
 	STACK_PREVIEW_LIMIT,
 } from "./image-bed/stack-interaction";
 import { PreviewModal } from "./preview-modal";
@@ -43,7 +45,12 @@ export class ImageBedView extends ItemView {
 	private stackCloseTimer: ReturnType<typeof setTimeout> | null = null;
 	private selectedFiles = new Set<string>();
 	private activeStackId: string | null = null;
+	private closingStackId: string | null = null;
 	private detailStackId: string | null = null;
+	private detailReturnStackId: string | null = null;
+	private detailReturnScrollTop = 0;
+	private pendingScrollTop: number | null = null;
+	private focusDetailAfterRender = false;
 	private animateStackOpenId: string | null = null;
 	private focusStackIdAfterRender: string | null = null;
 	private selectionMode = false;
@@ -76,6 +83,9 @@ export class ImageBedView extends ItemView {
 	async onOpen(): Promise<void> {
 		this.currentImageBedId = this.plugin.settings.selectedImageBedId;
 		this.render();
+		this.registerDomEvent(document, "keydown", (event) => this.handleBrowserKeydown(event), {
+			capture: true,
+		});
 		this.registerEvent(this.app.vault.on("create", (file) => this.handleFileChange(file)));
 		this.registerEvent(this.app.vault.on("delete", (file) => this.handleFileChange(file)));
 		this.registerEvent(this.app.vault.on("rename", (file) => this.handleFileChange(file)));
@@ -139,7 +149,6 @@ export class ImageBedView extends ItemView {
 		container.empty();
 		container.addClass("picbutler-image-bed-container");
 		container.addClass("picbutler-browser");
-		this.registerDomEvent(container, "keydown", (event) => this.handleBrowserKeydown(event));
 
 		const header = container.createDiv({ cls: "picbutler-browser-header" });
 		this.renderToolbar(header);
@@ -181,8 +190,7 @@ export class ImageBedView extends ItemView {
 			this.plugin.settings.selectedImageBedId = this.currentImageBedId;
 			void this.plugin.saveSettings();
 			this.selectedFiles.clear();
-			this.activeStackId = null;
-			this.detailStackId = null;
+			this.resetStackNavigationState();
 			this.updateViewTitle();
 			this.refreshContent();
 		});
@@ -237,11 +245,25 @@ export class ImageBedView extends ItemView {
 			const button = modeSwitch.createEl("button", {
 				text: label,
 				cls: "picbutler-view-switch-button",
-				attr: { role: "tab", "aria-selected": String(this.viewMode === mode) },
+				attr: {
+					id: `picbutler-view-tab-${mode}`,
+					role: "tab",
+					"aria-controls": "picbutler-view-panel",
+					"aria-selected": String(this.viewMode === mode),
+				},
 			});
 			button.addEventListener("click", () => this.setViewMode(mode));
 			this.modeButtons.set(mode, button);
 		}
+		modeSwitch.addEventListener("keydown", (event) => {
+			if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") {
+				return;
+			}
+			event.preventDefault();
+			const nextMode = this.viewMode === "files" ? "stacks" : "files";
+			this.setViewMode(nextMode);
+			this.modeButtons.get(nextMode)?.focus();
+		});
 	}
 
 	private setViewMode(mode: ViewMode): void {
@@ -249,10 +271,21 @@ export class ImageBedView extends ItemView {
 			return;
 		}
 		this.viewMode = mode;
-		this.detailStackId = null;
-		this.activeStackId = null;
+		this.resetStackNavigationState();
 		this.selectedFiles.clear();
 		this.refreshContent();
+	}
+
+	private resetStackNavigationState(): void {
+		this.clearPendingStackClose();
+		this.activeStackId = null;
+		this.detailStackId = null;
+		this.detailReturnStackId = null;
+		this.detailReturnScrollTop = 0;
+		this.pendingScrollTop = null;
+		this.focusDetailAfterRender = false;
+		this.animateStackOpenId = null;
+		this.focusStackIdAfterRender = null;
 	}
 
 	private toggleSelectionMode(): void {
@@ -299,38 +332,42 @@ export class ImageBedView extends ItemView {
 		this.updateHeaderStats(allFiles, filteredFiles);
 
 		if (allFiles.length === 0) {
+			this.resetStackNavigationState();
 			this.currentSelectableFiles = [];
 			this.finalizeContentRender();
 			this.renderEmptyState(content, `No media found in ${imageBedName}.`);
 			return;
 		}
 
+		const allGroups = groupImageBedFiles(allFiles, imageBedPath);
+		const sections = filterImageBedSections(allGroups, this.searchQuery);
+
+		if (this.detailStackId) {
+			const detailGroup = allGroups.find((group) => group.id === this.detailStackId);
+			if (detailGroup) {
+				const detailStack = sections.stacks.find((stack) => stack.id === detailGroup.id)
+					?? { ...detailGroup, visibleFiles: [] };
+				this.currentSelectableFiles = detailStack.visibleFiles;
+				this.renderStackDetail(content, detailStack);
+				this.finalizeContentRender();
+				return;
+			}
+			this.detailStackId = null;
+			this.detailReturnStackId = null;
+		}
+
 		if (filteredFiles.length === 0) {
+			this.activeStackId = null;
+			this.clearPendingStackClose();
 			this.currentSelectableFiles = [];
 			this.finalizeContentRender();
 			this.renderEmptyState(content, `No media matches “${this.searchQuery}”.`);
 			return;
 		}
 
-		const groups = groupImageBedFiles(filteredFiles, imageBedPath);
-		const sections = splitImageBedSections(groups);
-
-		if (this.activeStackId && !groups.some((group) => group.id === this.activeStackId)) {
+		if (this.activeStackId && !sections.stacks.some((group) => group.id === this.activeStackId)) {
 			this.activeStackId = null;
-		}
-		if (this.detailStackId && !groups.some((group) => group.id === this.detailStackId)) {
-			this.detailStackId = null;
-		}
-
-		if (this.detailStackId) {
-			const detailGroup = groups.find((group) => group.id === this.detailStackId);
-			if (detailGroup) {
-				this.currentSelectableFiles = detailGroup.files;
-				this.renderStackDetail(content, detailGroup);
-				this.finalizeContentRender();
-				return;
-			}
-			this.detailStackId = null;
+			this.clearPendingStackClose();
 		}
 
 		if (this.viewMode === "files") {
@@ -476,28 +513,51 @@ export class ImageBedView extends ItemView {
 		header.createSpan({ text: detail });
 	}
 
-	private renderStackCard(grid: HTMLElement, group: ImageBedGroup): void {
+	private renderStackCard(grid: HTMLElement, group: ImageBedStack): void {
 		const isExpanded = this.activeStackId === group.id;
 		const stackEl = grid.createDiv({
 			cls: `picbutler-stack-slot${isExpanded ? " is-expanded" : ""}`,
 		});
 		stackEl.dataset.stackId = group.id;
+		stackEl.style.setProperty(
+			"--picbutler-stack-span",
+			String(isExpanded ? getExpandedStackSpan(group.files.length) : 1)
+		);
 
-		const toggleButton = stackEl.createEl("button", {
-			cls: "picbutler-stack-toggle-hit",
-			attr: {
-				"aria-expanded": String(isExpanded),
-				"aria-label": `${group.label}, ${group.files.length} files, updated ${formatDate(group.latestMtime)}`,
-			},
-		});
+		if (!isExpanded) {
+			const toggleButton = stackEl.createEl("button", {
+				cls: "picbutler-stack-toggle-hit",
+				attr: {
+					"aria-expanded": "false",
+					"aria-label": `${group.label}, ${group.files.length} files, updated ${formatDate(group.latestMtime)}`,
+				},
+			});
+			toggleButton.addEventListener("click", () => this.toggleStack(group.id, stackEl));
+		}
 
 		const deck = stackEl.createDiv({ cls: "picbutler-stack-deck" });
-		const previewFiles = group.files.slice(0, STACK_PREVIEW_LIMIT);
+		deck.tabIndex = isExpanded ? 0 : -1;
+		if (isExpanded) {
+			deck.setAttribute("role", "listbox");
+			deck.setAttribute("aria-label", `Browse ${group.label}`);
+		}
+
+		const previewFiles = this.getStackPreviewFiles(group).slice(0, STACK_PREVIEW_LIMIT);
 		for (const [index, file] of previewFiles.entries()) {
-			const preview = deck.createDiv({ cls: "picbutler-stack-preview" });
+			const preview = deck.createDiv({
+				cls: "picbutler-stack-preview",
+				attr: {
+					id: `picbutler-stack-preview-${this.toElementId(group.id)}-${index}`,
+					role: "option",
+					"aria-label": file.name,
+					"aria-selected": "false",
+					"aria-hidden": String(!isExpanded),
+				},
+			});
+			preview.dataset.previewIndex = String(index);
 			preview.style.setProperty("--picbutler-preview-index", String(index));
 			this.renderPreviewContent(preview, file, file.name);
-			configureStackPreview(preview, index, isExpanded);
+			configureStackPreview(preview, index, isExpanded, previewFiles.length);
 			if (!isExpanded) {
 				clearStackPreview(preview);
 			}
@@ -509,41 +569,82 @@ export class ImageBedView extends ItemView {
 		copy.createDiv({ cls: "picbutler-stack-name", text: group.label });
 		copy.createDiv({
 			cls: "picbutler-stack-meta",
-			text: `${group.files.length} files · ${formatFileSize(group.totalSize)}`,
+			text: this.getStackMetaText(group),
 		});
 
-		const openStackButton = titleRow.createEl("button", {
-			text: "Open stack",
-			cls: "picbutler-stack-open",
-		});
-		openStackButton.addEventListener("click", (event) => {
-			event.stopPropagation();
-			this.clearPendingStackClose();
-			this.activeStackId = null;
-			this.detailStackId = group.id;
-			this.selectedFiles.clear();
-			this.refreshContent();
-		});
-
-		const statusEl = caption.createDiv({
+		const statusRow = caption.createDiv({ cls: "picbutler-stack-status-row" });
+		const statusEl = statusRow.createDiv({
 			cls: "picbutler-stack-status",
-			text: isExpanded ? "Move across the deck to browse" : "Click to open",
+			text: isExpanded ? "Hover, use arrow keys, or select a preview" : "Click to expand",
+			attr: { "aria-live": "polite", "aria-atomic": "true" },
 		});
-
-		toggleButton.addEventListener("click", () => this.toggleStack(group.id, stackEl, toggleButton));
 
 		if (!isExpanded) {
 			return;
 		}
 
+		const actions = titleRow.createDiv({ cls: "picbutler-stack-actions" });
+		const openStackButton = actions.createEl("button", {
+			text: "Open stack",
+			cls: "picbutler-stack-open",
+			attr: { type: "button" },
+		});
+		openStackButton.addEventListener("click", (event) => {
+			event.stopPropagation();
+			this.openStackDetail(group);
+		});
+
+		const collapseButton = actions.createEl("button", {
+			cls: "picbutler-stack-collapse",
+			attr: {
+				type: "button",
+				"aria-label": `Collapse ${group.label}`,
+				"aria-expanded": "true",
+				"data-stack-expanded": "true",
+			},
+		});
+		setIcon(collapseButton, "chevron-up");
+		collapseButton.addEventListener("click", (event) => {
+			event.stopPropagation();
+			this.toggleStack(group.id, stackEl);
+		});
+
+		const nav = statusRow.createDiv({ cls: "picbutler-stack-nav" });
+		const previousButton = nav.createEl("button", {
+			cls: "picbutler-stack-nav-button",
+			attr: { type: "button", "aria-label": "Previous preview" },
+		});
+		setIcon(previousButton, "chevron-left");
+		const nextButton = nav.createEl("button", {
+			cls: "picbutler-stack-nav-button",
+			attr: { type: "button", "aria-label": "Next preview" },
+		});
+		setIcon(nextButton, "chevron-right");
+
 		const activateOpenState = (): void => {
 			stackEl.classList.add("is-open");
-			bindStackBrowsing(stackEl, deck, statusEl, previewFiles.length, (index) => {
-				const file = previewFiles[index];
-				return file
-					? `${String(index + 1).padStart(2, "0")} / ${previewFiles.length} shown · ${group.files.length} total · ${file.name}`
-					: "";
-			});
+			bindStackBrowsing(
+				deck,
+				statusEl,
+				previewFiles.length,
+				(index) => {
+					const file = previewFiles[index];
+					const matchSummary = this.searchQuery.trim()
+						? `${group.visibleFiles.length} of ${group.files.length} matching`
+						: `${group.files.length} total`;
+					return file
+						? `${String(index + 1).padStart(2, "0")} / ${previewFiles.length} shown · ${matchSummary} · ${file.name}`
+						: "";
+				},
+				(index) => {
+					const file = previewFiles[index];
+					if (file) {
+						void this.app.workspace.getLeaf("tab").openFile(file);
+					}
+				},
+				previousButton,
+				nextButton
+			);
 		};
 
 		if (this.animateStackOpenId === group.id) {
@@ -554,57 +655,138 @@ export class ImageBedView extends ItemView {
 		}
 	}
 
-	private toggleStack(groupId: string, stackEl: HTMLElement, toggleButton: HTMLButtonElement): void {
-		this.clearPendingStackClose();
+	private getStackPreviewFiles(group: ImageBedStack): TFile[] {
+		if (group.visibleFiles.length === group.files.length) {
+			return group.files;
+		}
 
-		if (this.activeStackId === groupId) {
-			stackEl.classList.remove("is-open");
-			toggleButton.setAttribute("aria-expanded", "false");
-			this.focusStackIdAfterRender = groupId;
+		const visiblePaths = new Set(group.visibleFiles.map((file) => file.path));
+		return [
+			...group.visibleFiles,
+			...group.files.filter((file) => !visiblePaths.has(file.path)),
+		];
+	}
+
+	private getStackMetaText(group: ImageBedStack): string {
+		const base = `${group.files.length} files · ${formatFileSize(group.totalSize)}`;
+		if (!this.searchQuery.trim() || group.visibleFiles.length === group.files.length) {
+			return base;
+		}
+		return `${base} · ${group.visibleFiles.length} matching`;
+	}
+
+	private toElementId(value: string): string {
+		return value.replace(/[^a-zA-Z0-9_-]+/g, "-") || "root";
+	}
+
+	private openStackDetail(group: ImageBedStack): void {
+		this.cancelStackCloseTimer();
+		this.closingStackId = null;
+		this.detailReturnStackId = group.id;
+		this.detailReturnScrollTop = this.getScrollContainer()?.scrollTop ?? 0;
+		this.activeStackId = null;
+		this.detailStackId = group.id;
+		this.focusDetailAfterRender = true;
+		this.selectedFiles.clear();
+		this.refreshContent();
+	}
+
+	private closeStackDetail(): void {
+		const returnStackId = this.detailReturnStackId;
+		this.detailStackId = null;
+		this.detailReturnStackId = null;
+		this.activeStackId = returnStackId;
+		this.closingStackId = null;
+		this.focusStackIdAfterRender = returnStackId;
+		this.pendingScrollTop = this.detailReturnScrollTop;
+		this.refreshContent(true);
+	}
+
+	private getScrollContainer(): HTMLElement | null {
+		const container = this.containerEl.children[1];
+		return container instanceof HTMLElement ? container : null;
+	}
+
+	private toggleStack(groupId: string, stackEl: HTMLElement): void {
+		const resolution = resolveStackToggle(this.activeStackId, this.closingStackId, groupId);
+		this.cancelStackCloseTimer();
+
+		if (resolution.action === "reopen") {
+			this.closingStackId = null;
+			this.setStackExpandedVisual(stackEl, true);
+			stackEl.querySelector<HTMLButtonElement>("[data-stack-expanded]")?.focus({ preventScroll: true });
+			return;
+		}
+
+		if (resolution.action === "close") {
+			this.activeStackId = resolution.activeStackId;
+			this.closingStackId = resolution.closingStackId;
+			this.setStackExpandedVisual(stackEl, false);
 			if (prefersReducedMotion()) {
 				this.activeStackId = null;
+				this.closingStackId = null;
+				this.focusStackIdAfterRender = groupId;
 				this.refreshContent(true);
 				return;
 			}
+
 			this.stackCloseTimer = setTimeout(() => {
 				this.stackCloseTimer = null;
-				if (this.activeStackId === groupId) {
+				if (this.activeStackId === groupId && this.closingStackId === groupId) {
 					this.activeStackId = null;
+					this.closingStackId = null;
+					this.focusStackIdAfterRender = groupId;
 					this.refreshContent(true);
 				}
 			}, 210);
 			return;
 		}
 
-		this.activeStackId = groupId;
+		this.clearPendingStackClose();
+		this.activeStackId = resolution.activeStackId;
 		this.animateStackOpenId = groupId;
 		this.focusStackIdAfterRender = groupId;
 		this.refreshContent(true);
 	}
 
-	private clearPendingStackClose(): void {
+	private setStackExpandedVisual(stackEl: HTMLElement, expanded: boolean): void {
+		stackEl.classList.toggle("is-open", expanded);
+		for (const button of Array.from(stackEl.querySelectorAll<HTMLElement>("[data-stack-expanded]"))) {
+			button.setAttribute("aria-expanded", String(expanded));
+		}
+	}
+
+	private cancelStackCloseTimer(): void {
 		if (this.stackCloseTimer) {
 			clearTimeout(this.stackCloseTimer);
 			this.stackCloseTimer = null;
 		}
 	}
 
+	private clearPendingStackClose(): void {
+		this.cancelStackCloseTimer();
+		this.closingStackId = null;
+	}
+
 	private handleBrowserKeydown(event: KeyboardEvent): void {
-		if (event.key !== "Escape") {
+		if (event.key !== "Escape" || event.defaultPrevented || !this.containerEl.isShown()) {
 			return;
 		}
 
 		if (this.detailStackId) {
 			event.preventDefault();
-			this.detailStackId = null;
-			this.refreshContent();
+			event.stopImmediatePropagation();
+			this.closeStackDetail();
 			return;
 		}
 
 		if (this.activeStackId) {
 			event.preventDefault();
-			this.focusStackIdAfterRender = this.activeStackId;
+			event.stopImmediatePropagation();
+			const stackId = this.activeStackId;
+			this.clearPendingStackClose();
 			this.activeStackId = null;
+			this.focusStackIdAfterRender = stackId;
 			this.refreshContent(true);
 		}
 	}
@@ -619,7 +801,10 @@ export class ImageBedView extends ItemView {
 			const stackEl = Array.from(
 				this.browserContentEl?.querySelectorAll<HTMLElement>("[data-stack-id]") ?? []
 			).find((element) => element.dataset.stackId === stackId);
-			stackEl?.querySelector<HTMLButtonElement>(".picbutler-stack-toggle-hit")?.focus();
+			const focusTarget = stackEl?.classList.contains("is-expanded")
+				? stackEl.querySelector<HTMLElement>(".picbutler-stack-deck")
+				: stackEl?.querySelector<HTMLButtonElement>(".picbutler-stack-toggle-hit");
+			focusTarget?.focus({ preventScroll: true });
 		}, 0);
 	}
 
@@ -636,45 +821,83 @@ export class ImageBedView extends ItemView {
 		this.pruneSelectionToVisibleFiles();
 		this.renderSelectionBar();
 		this.restorePendingStackFocus();
+		this.restorePendingScrollPosition();
 	}
 
-	private renderStackDetail(parent: HTMLElement, group: ImageBedGroup): void {
+	private restorePendingScrollPosition(): void {
+		if (this.pendingScrollTop === null) {
+			return;
+		}
+		const scrollTop = this.pendingScrollTop;
+		this.pendingScrollTop = null;
+		window.setTimeout(() => {
+			const scroller = this.getScrollContainer();
+			if (scroller) {
+				scroller.scrollTop = scrollTop;
+			}
+		}, 0);
+	}
+
+	private renderStackDetail(parent: HTMLElement, group: ImageBedStack): void {
 		const header = parent.createDiv({ cls: "picbutler-stack-detail-header" });
 		const backButton = header.createEl("button", {
 			cls: "picbutler-browser-button picbutler-browser-icon-button",
 			attr: { "aria-label": "Back to stacks" },
 		});
 		setIcon(backButton, "arrow-left");
-		backButton.addEventListener("click", () => {
-			this.detailStackId = null;
-			this.refreshContent();
-		});
+		backButton.addEventListener("click", () => this.closeStackDetail());
 
 		const copy = header.createDiv({ cls: "picbutler-stack-detail-copy" });
 		copy.createEl("h2", { text: group.label });
 		copy.createDiv({
 			cls: "picbutler-stack-detail-meta",
-			text: `${group.files.length} files · ${formatFileSize(group.totalSize)} · updated ${formatDate(group.latestMtime)}`,
+			text: this.getStackDetailMetaText(group),
 		});
 
 		if (this.selectionMode) {
-			const selectStackButton = header.createEl("button", { text: "Select all in stack" });
-			selectStackButton.disabled = group.files.length === 0;
+			const hasSearch = this.searchQuery.trim().length > 0;
+			const selectStackButton = header.createEl("button", {
+				text: hasSearch ? "Select matching files" : "Select all in stack",
+			});
+			selectStackButton.disabled = group.visibleFiles.length === 0;
 			selectStackButton.addEventListener("click", () => {
-				for (const file of group.files) {
+				for (const file of group.visibleFiles) {
 					this.selectedFiles.add(file.path);
 				}
 				this.refreshContent();
 			});
 		}
 
+		if (group.visibleFiles.length === 0) {
+			this.renderEmptyState(parent, `No media in ${group.label} matches “${this.searchQuery}”.`);
+			this.focusDetailIfNeeded(backButton);
+			return;
+		}
+
 		const fileGrid = parent.createDiv({
 			cls: "picbutler-media-grid",
 			attr: { role: "listbox", "aria-label": `${group.label} files` },
 		});
-		for (const file of group.files) {
+		for (const file of group.visibleFiles) {
 			this.renderFileCard(fileGrid, file);
 		}
+		this.focusDetailIfNeeded(backButton);
+	}
+
+	private getStackDetailMetaText(group: ImageBedStack): string {
+		const base = `${group.files.length} files · ${formatFileSize(group.totalSize)} · updated ${formatDate(group.latestMtime)}`;
+		if (!this.searchQuery.trim() || group.visibleFiles.length === group.files.length) {
+			return base;
+		}
+		return `${group.visibleFiles.length} of ${group.files.length} files match · ${formatFileSize(group.totalSize)} total · updated ${formatDate(group.latestMtime)}`;
+	}
+
+	private focusDetailIfNeeded(backButton: HTMLButtonElement): void {
+		if (!this.focusDetailAfterRender) {
+			return;
+		}
+		this.focusDetailAfterRender = false;
+		window.setTimeout(() => backButton.focus({ preventScroll: true }), 0);
 	}
 
 	private renderFileCard(grid: HTMLElement, file: TFile): void {

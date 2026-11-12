@@ -10,8 +10,12 @@ export interface ImageBedGroup {
 	totalSize: number;
 }
 
+export interface ImageBedStack extends ImageBedGroup {
+	visibleFiles: TFile[];
+}
+
 export interface ImageBedSections {
-	stacks: ImageBedGroup[];
+	stacks: ImageBedStack[];
 	looseFiles: TFile[];
 }
 
@@ -85,12 +89,12 @@ export function groupImageBedFiles(files: TFile[], imageBedPath: string): ImageB
 }
 
 export function splitImageBedSections(groups: ImageBedGroup[]): ImageBedSections {
-	const stacks: ImageBedGroup[] = [];
+	const stacks: ImageBedStack[] = [];
 	const looseFiles: TFile[] = [];
 
 	for (const group of groups) {
 		if (group.id !== "" && group.files.length > 1) {
-			stacks.push(group);
+			stacks.push({ ...group, visibleFiles: [...group.files] });
 			continue;
 		}
 		looseFiles.push(...group.files);
@@ -98,6 +102,28 @@ export function splitImageBedSections(groups: ImageBedGroup[]): ImageBedSections
 
 	looseFiles.sort((a, b) => b.stat.mtime - a.stat.mtime);
 	return { stacks, looseFiles };
+}
+
+export function filterImageBedSections(groups: ImageBedGroup[], query: string): ImageBedSections {
+	const sections = splitImageBedSections(groups);
+	const normalizedQuery = query.trim().toLowerCase();
+	if (!normalizedQuery) {
+		return sections;
+	}
+
+	const matchesQuery = (file: TFile): boolean =>
+		file.name.toLowerCase().includes(normalizedQuery)
+		|| file.path.toLowerCase().includes(normalizedQuery);
+
+	return {
+		stacks: sections.stacks
+			.map((stack) => ({
+				...stack,
+				visibleFiles: stack.files.filter(matchesQuery),
+			}))
+			.filter((stack) => stack.visibleFiles.length > 0),
+		looseFiles: sections.looseFiles.filter(matchesQuery),
+	};
 }
 
 export function getLatestMtime(files: TFile[]): number {
