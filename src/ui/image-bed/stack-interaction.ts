@@ -1,154 +1,145 @@
 export const STACK_PREVIEW_LIMIT = 6;
 
-export interface StackPreviewPlacement {
-	left: number;
+export type StackInteractionMode = "in-place" | "focus" | "push";
+
+export interface StackHandPosition {
+	x: number;
 	y: number;
 	rotation: number;
+	scale: number;
+	z: number;
 }
 
-export type StackToggleAction = "open" | "close" | "reopen";
-
-export interface StackToggleResolution {
-	action: StackToggleAction;
-	activeStackId: string | null;
-	closingStackId: string | null;
+export interface PushStackPlacement {
+	startColumn: number;
+	row: number;
+	anchorPercent: number;
 }
 
-export function getExpandedStackSpan(fileCount: number): number {
-	return fileCount === 2 ? 2 : 3;
+export interface StackBrowsingOptions {
+	initialIndex?: number;
+	large?: boolean;
 }
 
-export function getStackPreviewPlacements(count: number): StackPreviewPlacement[] {
-	const safeCount = Math.max(0, Math.min(STACK_PREVIEW_LIMIT, count));
-	if (safeCount === 0) {
+export interface StackBrowsingController {
+	setActiveIndex: (index: number) => void;
+	getActiveIndex: () => number;
+}
+
+export function getStackHandPositions(
+	count: number,
+	activeIndex: number,
+	large = false
+): StackHandPosition[] {
+	if (count <= 0) {
 		return [];
 	}
-	if (safeCount === 1) {
-		return [{ left: 50, y: 0, rotation: 0 }];
-	}
 
-	const span = Math.min(76, 44 + (safeCount - 2) * 8);
-	const start = 50 - span / 2;
-	const step = span / (safeCount - 1);
+	const boundedActiveIndex = Math.max(0, Math.min(count - 1, activeIndex));
+	const spread = large ? 78 : 42;
+	const arc = large ? 9 : 4;
 
-	return Array.from({ length: safeCount }, (_, index) => {
-		const progress = index / (safeCount - 1);
+	return Array.from({ length: count }, (_, index) => {
+		const distance = index - boundedActiveIndex;
+		const activeDistance = Math.abs(distance);
+		const active = activeDistance === 0;
+		const makeWay = active
+			? 0
+			: (Math.sign(distance) * (large ? 24 : 14)) / (activeDistance + 1);
+		const neighborLift = !active && activeDistance === 1 ? (large ? 5 : 2.5) : 0;
+
 		return {
-			left: start + step * index,
-			y: safeCount === 2 ? (index === 0 ? 1 : -1) : -4 + 7 * Math.sin(Math.PI * progress),
-			rotation: -7 + 14 * progress,
+			x: distance * spread + makeWay,
+			y: activeDistance * arc + neighborLift + (active ? (large ? -36 : -17) : 0),
+			rotation: active
+				? 0
+				: distance * (large ? 4 : 2.5) + Math.sign(distance) * (large ? 1.2 : 0.9),
+			scale: active ? (large ? 1.12 : 1.06) : activeDistance === 1 ? 0.985 : 1,
+			z: active ? 100 : 20 - activeDistance,
 		};
 	});
 }
 
-export function resolveStackToggle(
-	activeStackId: string | null,
-	closingStackId: string | null,
-	groupId: string
-): StackToggleResolution {
-	if (activeStackId === groupId) {
-		if (closingStackId === groupId) {
-			return { action: "reopen", activeStackId: groupId, closingStackId: null };
-		}
-		return { action: "close", activeStackId: groupId, closingStackId: groupId };
-	}
-	return { action: "open", activeStackId: groupId, closingStackId: null };
-}
-
-export function configureStackPreview(
-	preview: HTMLElement,
-	index: number,
-	expanded: boolean,
-	previewCount: number = STACK_PREVIEW_LIMIT
+export function applyStackHandPositions(
+	previews: HTMLElement[],
+	activeIndex: number,
+	large = false
 ): void {
-	const position = getStackPreviewPlacements(previewCount)[index];
-	if (!position) {
-		return;
+	const positions = getStackHandPositions(previews.length, activeIndex, large);
+	for (const [index, preview] of previews.entries()) {
+		const position = positions[index];
+		if (!position) {
+			continue;
+		}
+		preview.style.setProperty("--picbutler-card-x", `${position.x}px`);
+		preview.style.setProperty("--picbutler-card-y", `${position.y}px`);
+		preview.style.setProperty("--picbutler-card-rotation", `${position.rotation}deg`);
+		preview.style.setProperty("--picbutler-card-scale", String(position.scale));
+		preview.style.setProperty("--picbutler-card-z", String(position.z));
+		preview.classList.toggle("is-active", index === activeIndex);
+		preview.setAttribute("aria-selected", String(index === activeIndex));
 	}
-
-	preview.style.setProperty("--picbutler-stack-left", expanded ? `${position.left}%` : "50%");
-	preview.style.setProperty("--picbutler-stack-y", expanded ? `${position.y}px` : "0px");
-	preview.style.setProperty("--picbutler-stack-rotation", expanded ? `${position.rotation}deg` : "0deg");
-	preview.style.setProperty("--picbutler-stack-z", String(index + 1));
-}
-
-export function clearStackPreview(preview: HTMLElement): void {
-	preview.style.removeProperty("--picbutler-stack-left");
-	preview.style.removeProperty("--picbutler-stack-y");
-	preview.style.removeProperty("--picbutler-stack-rotation");
-	preview.style.removeProperty("--picbutler-stack-z");
-	preview.classList.remove("is-active");
 }
 
 export function bindStackBrowsing(
-	deckEl: HTMLElement,
+	surfaceEl: HTMLElement,
 	statusEl: HTMLElement,
-	previewCount: number,
+	previews: HTMLElement[],
 	statusForIndex: (index: number) => string,
 	onOpen: (index: number) => void,
-	previousButton?: HTMLButtonElement,
-	nextButton?: HTMLButtonElement
-): void {
-	if (previewCount === 0) {
-		return;
-	}
+	options: StackBrowsingOptions = {}
+): StackBrowsingController {
+	const previewCount = previews.length;
+	let activeIndex = Math.max(
+		0,
+		Math.min(previewCount - 1, options.initialIndex ?? Math.floor(previewCount / 2))
+	);
 
-	const previews = Array.from(deckEl.querySelectorAll<HTMLElement>(".picbutler-stack-preview"));
-	let activeIndex = 0;
-
-	const setActive = (index: number): number => {
-		const boundedIndex = Math.max(0, Math.min(previewCount - 1, index));
-		activeIndex = boundedIndex;
-		for (const [previewIndex, preview] of previews.entries()) {
-			preview.classList.toggle("is-active", previewIndex === boundedIndex);
-			preview.setAttribute("aria-selected", String(previewIndex === boundedIndex));
+	const setActiveIndex = (index: number): void => {
+		if (previewCount === 0) {
+			return;
 		}
-		const activePreview = previews[boundedIndex];
+		activeIndex = Math.max(0, Math.min(previewCount - 1, index));
+		applyStackHandPositions(previews, activeIndex, options.large ?? false);
+		const activePreview = previews[activeIndex];
 		if (activePreview?.id) {
-			deckEl.setAttribute("aria-activedescendant", activePreview.id);
+			surfaceEl.setAttribute("aria-activedescendant", activePreview.id);
 		}
-		statusEl.setText(statusForIndex(boundedIndex));
-		return boundedIndex;
+		statusEl.setText(statusForIndex(activeIndex));
 	};
 
 	const cycle = (delta: number): void => {
-		setActive((activeIndex + delta + previewCount) % previewCount);
+		if (previewCount === 0) {
+			return;
+		}
+		setActiveIndex((activeIndex + delta + previewCount) % previewCount);
 	};
 
-	setActive(0);
-	previousButton?.toggleAttribute("disabled", previewCount <= 1);
-	nextButton?.toggleAttribute("disabled", previewCount <= 1);
-
-	deckEl.addEventListener("pointermove", (event) => {
-		const rect = deckEl.getBoundingClientRect();
+	surfaceEl.tabIndex = 0;
+	surfaceEl.setAttribute("role", "listbox");
+	surfaceEl.addEventListener("pointermove", (event) => {
+		if (previewCount <= 1) {
+			return;
+		}
+		const rect = surfaceEl.getBoundingClientRect();
 		if (rect.width <= 0) {
 			return;
 		}
 		const ratio = Math.max(0, Math.min(0.999, (event.clientX - rect.left) / rect.width));
-		setActive(Math.floor(ratio * previewCount));
+		const nextIndex = Math.min(previewCount - 1, Math.floor(ratio * previewCount));
+		const activeCenter = (activeIndex + 0.5) / previewCount;
+		if (Math.abs(ratio - activeCenter) > 0.035) {
+			setActiveIndex(nextIndex);
+		}
 	});
 
-	deckEl.addEventListener("click", (event) => {
-		const target = event.target instanceof HTMLElement ? event.target : null;
-		const preview = target?.closest<HTMLElement>(".picbutler-stack-preview");
-		if (!preview) {
-			const rect = deckEl.getBoundingClientRect();
-			if (rect.width > 0) {
-				const ratio = Math.max(0, Math.min(0.999, (event.clientX - rect.left) / rect.width));
-				setActive(Math.floor(ratio * previewCount));
-			}
-			return;
-		}
-
-		const index = Number(preview.dataset.previewIndex);
-		if (!Number.isFinite(index)) {
-			return;
-		}
-		setActive(index);
-		onOpen(index);
+	surfaceEl.addEventListener("click", (event) => {
+		event.preventDefault();
+		event.stopPropagation();
+		onOpen(activeIndex);
 	});
 
-	deckEl.addEventListener("keydown", (event) => {
+	surfaceEl.addEventListener("keydown", (event) => {
 		if (event.key === "ArrowLeft") {
 			event.preventDefault();
 			cycle(-1);
@@ -161,12 +152,12 @@ export function bindStackBrowsing(
 		}
 		if (event.key === "Home") {
 			event.preventDefault();
-			setActive(0);
+			setActiveIndex(0);
 			return;
 		}
 		if (event.key === "End") {
 			event.preventDefault();
-			setActive(previewCount - 1);
+			setActiveIndex(previewCount - 1);
 			return;
 		}
 		if (event.key === "Enter" || event.key === " ") {
@@ -175,8 +166,36 @@ export function bindStackBrowsing(
 		}
 	});
 
-	previousButton?.addEventListener("click", () => cycle(-1));
-	nextButton?.addEventListener("click", () => cycle(1));
+	setActiveIndex(activeIndex);
+
+	return {
+		setActiveIndex,
+		getActiveIndex: () => activeIndex,
+	};
+}
+
+export function getPushStackPlacement(
+	stackIndex: number,
+	columnCount: number
+): PushStackPlacement {
+	const safeColumns = Math.max(1, Math.floor(columnCount));
+	const safeIndex = Math.max(0, Math.floor(stackIndex));
+	const column = safeIndex % safeColumns;
+	const row = Math.floor(safeIndex / safeColumns) + 1;
+
+	return {
+		startColumn: Math.max(1, column),
+		row,
+		anchorPercent: column === 0 ? 25 : 75,
+	};
+}
+
+export function getStackColumnCount(gridEl: HTMLElement): number {
+	const columns = window.getComputedStyle(gridEl).gridTemplateColumns.trim();
+	if (!columns || columns === "none") {
+		return 1;
+	}
+	return Math.max(1, columns.split(/\s+/).length);
 }
 
 export function captureStackRects(gridEl: HTMLElement): Map<string, DOMRect> {
@@ -190,7 +209,10 @@ export function captureStackRects(gridEl: HTMLElement): Map<string, DOMRect> {
 	return rects;
 }
 
-export function animateStackReflow(gridEl: HTMLElement, previousRects: Map<string, DOMRect>): void {
+export function animateStackReflow(
+	gridEl: HTMLElement,
+	previousRects: Map<string, DOMRect>
+): void {
 	if (previousRects.size === 0 || prefersReducedMotion()) {
 		return;
 	}
@@ -215,8 +237,8 @@ export function animateStackReflow(gridEl: HTMLElement, previousRects: Map<strin
 				{ transform: "translate(0, 0)" },
 			],
 			{
-				duration: 300,
-				easing: "cubic-bezier(0.2, 0.8, 0.2, 1)",
+				duration: 240,
+				easing: "cubic-bezier(0.16, 1, 0.3, 1)",
 			}
 		);
 	}
