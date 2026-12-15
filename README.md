@@ -8,7 +8,7 @@ A robust Obsidian plugin for automatic image organization and renaming.
 - **Surgical Updates**: Updates links in your notes without losing cursor position or scroll state, even during rapid typing.
 - **Cleanup**: Easily find and remove unused attachments from your image bed.
 - **Reorganize**: Batch process existing attachments to match your current naming rules.
-- **Stack browser**: Browse related images with three interaction styles: in-place, focus stage, or push aside.
+- **Stack browser**: Browse related images with three interaction styles: in place (hover to peek, click to pin), focus stage, or push aside.
 
 ## Usage
 

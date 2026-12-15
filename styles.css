@@ -1399,7 +1399,8 @@ button.picbutler-stack-toggle-hit:focus-visible {
     gap: 10px;
 }
 
-button.picbutler-stack-close {
+button.picbutler-stack-close,
+button.picbutler-stack-pin {
     display: inline-flex;
     flex: 0 0 auto;
     align-items: center;
@@ -1416,17 +1417,25 @@ button.picbutler-stack-close {
     cursor: pointer;
 }
 
-button.picbutler-stack-close:hover {
+button.picbutler-stack-close:hover,
+button.picbutler-stack-pin:hover {
     background: var(--background-modifier-hover) !important;
     color: var(--text-normal);
 }
 
-button.picbutler-stack-close:focus-visible {
+button.picbutler-stack-pin.is-active {
+    background: color-mix(in srgb, var(--interactive-accent) 14%, transparent) !important;
+    color: var(--interactive-accent);
+}
+
+button.picbutler-stack-close:focus-visible,
+button.picbutler-stack-pin:focus-visible {
     outline: 2px solid var(--interactive-accent);
     outline-offset: 1px;
 }
 
-.picbutler-stack-close svg {
+.picbutler-stack-close svg,
+.picbutler-stack-pin svg {
     width: 14px;
     height: 14px;
 }

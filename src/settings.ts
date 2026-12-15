@@ -239,7 +239,7 @@ export class PicButlerSettingTab extends PluginSettingTab {
 
 		new Setting(containerEl)
 			.setName("Stack browsing style")
-			.setDesc("Choose how stacks expand and how the focused preview makes room for its neighbors.")
+			.setDesc("Choose how stacks expand. In place opens after a short hover and pins on click; focus and push open on click.")
 			.addDropdown((dropdown) =>
 				dropdown
 					.addOption("in-place", "In place — overlay without reflow")

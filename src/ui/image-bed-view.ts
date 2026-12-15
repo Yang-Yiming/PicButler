@@ -28,6 +28,8 @@ import {
 	getPushStackPlacement,
 	getStackColumnCount,
 	getStackHandShift,
+	STACK_HOVER_PEEK_CLOSE_DELAY,
+	STACK_HOVER_PEEK_DELAY,
 	STACK_PREVIEW_LIMIT,
 } from "./image-bed/stack-interaction";
 import { PreviewModal } from "./preview-modal";
@@ -42,6 +44,11 @@ export class ImageBedView extends ItemView {
 	private refreshTimer: ReturnType<typeof setTimeout> | null = null;
 	private selectedFiles = new Set<string>();
 	private activeStackId: string | null = null;
+	private stackIsPinned = false;
+	private hoverPeekTimer: ReturnType<typeof setTimeout> | null = null;
+	private hoverPeekCloseTimer: ReturnType<typeof setTimeout> | null = null;
+	private hoverPeekCandidateId: string | null = null;
+	private suppressHoverPeek = false;
 	private detailStackId: string | null = null;
 	private detailReturnStackId: string | null = null;
 	private detailReturnScrollTop = 0;
@@ -90,6 +97,7 @@ export class ImageBedView extends ItemView {
 		if (this.refreshTimer) {
 			clearTimeout(this.refreshTimer);
 		}
+		this.clearStackHoverTimers();
 	}
 
 	refreshFromSettings(): void {
@@ -275,6 +283,9 @@ export class ImageBedView extends ItemView {
 	}
 
 	private resetStackNavigationState(): void {
+		this.clearStackHoverTimers();
+		this.stackIsPinned = false;
+		this.suppressHoverPeek = false;
 		this.activeStackId = null;
 		this.detailStackId = null;
 		this.detailReturnStackId = null;
@@ -282,6 +293,120 @@ export class ImageBedView extends ItemView {
 		this.pendingScrollTop = null;
 		this.focusDetailAfterRender = false;
 		this.focusStackIdAfterRender = null;
+	}
+
+	private clearHoverPeekTimer(): void {
+		if (this.hoverPeekTimer !== null) {
+			clearTimeout(this.hoverPeekTimer);
+			this.hoverPeekTimer = null;
+		}
+		this.hoverPeekCandidateId = null;
+	}
+
+	private clearHoverPeekCloseTimer(): void {
+		if (this.hoverPeekCloseTimer !== null) {
+			clearTimeout(this.hoverPeekCloseTimer);
+			this.hoverPeekCloseTimer = null;
+		}
+	}
+
+	private clearStackHoverTimers(): void {
+		this.clearHoverPeekTimer();
+		this.clearHoverPeekCloseTimer();
+	}
+
+	private handleStackPointerEnter(groupId: string, event: PointerEvent): void {
+		if (
+			event.pointerType === "touch" ||
+			this.plugin.settings.stackInteractionMode !== "in-place"
+		) {
+			return;
+		}
+		if (this.suppressHoverPeek) {
+			return;
+		}
+		if (this.activeStackId === groupId) {
+			this.clearHoverPeekTimer();
+			this.clearHoverPeekCloseTimer();
+			return;
+		}
+		if (this.stackIsPinned) {
+			return;
+		}
+
+		this.clearHoverPeekCloseTimer();
+		this.clearHoverPeekTimer();
+		this.hoverPeekCandidateId = groupId;
+		this.hoverPeekTimer = setTimeout(() => {
+			this.hoverPeekTimer = null;
+			this.hoverPeekCandidateId = null;
+			if (this.stackIsPinned || this.activeStackId === groupId) {
+				return;
+			}
+			if (this.plugin.settings.stackInteractionMode !== "in-place") {
+				return;
+			}
+			this.activeStackId = groupId;
+			this.focusStackIdAfterRender = null;
+			this.refreshContent(true);
+		}, STACK_HOVER_PEEK_DELAY);
+	}
+
+	private handleStackPointerLeave(groupId: string, event: PointerEvent): void {
+		if (
+			event.pointerType === "touch" ||
+			this.plugin.settings.stackInteractionMode !== "in-place"
+		) {
+			return;
+		}
+		this.suppressHoverPeek = false;
+		const wasCandidate = this.hoverPeekCandidateId === groupId;
+		if (wasCandidate) {
+			this.clearHoverPeekTimer();
+		}
+		if (this.stackIsPinned) {
+			return;
+		}
+		if (this.activeStackId === groupId) {
+			this.scheduleHoverPeekClose(groupId);
+		} else if (wasCandidate && this.activeStackId !== null) {
+			this.scheduleHoverPeekClose(this.activeStackId);
+		}
+	}
+
+	private scheduleHoverPeekClose(groupId: string): void {
+		if (this.stackIsPinned || this.activeStackId !== groupId) {
+			return;
+		}
+		if (this.plugin.settings.stackInteractionMode !== "in-place") {
+			return;
+		}
+		this.clearHoverPeekCloseTimer();
+		this.hoverPeekCloseTimer = setTimeout(() => {
+			this.hoverPeekCloseTimer = null;
+			if (this.stackIsPinned || this.activeStackId !== groupId) {
+				return;
+			}
+			if (this.plugin.settings.stackInteractionMode !== "in-place") {
+				return;
+			}
+			this.activeStackId = null;
+			this.focusStackIdAfterRender = null;
+			this.refreshContent(true);
+		}, STACK_HOVER_PEEK_CLOSE_DELAY);
+	}
+
+	private isPointerOverStack(groupId: string): boolean {
+		const stacks = this.browserContentEl?.querySelectorAll<HTMLElement>("[data-stack-id]");
+		if (!stacks) {
+			return false;
+		}
+		for (const stackEl of Array.from(stacks)) {
+			if (stackEl.dataset.stackId === groupId) {
+				return stackEl.matches(":hover");
+			}
+		}
+		return false;
 	}
 
 	private toggleSelectionMode(): void {
@@ -353,6 +478,9 @@ export class ImageBedView extends ItemView {
 		}
 
 		if (filteredFiles.length === 0) {
+			this.clearStackHoverTimers();
+			this.stackIsPinned = false;
+			this.suppressHoverPeek = false;
 			this.activeStackId = null;
 			this.currentSelectableFiles = [];
 			this.finalizeContentRender();
@@ -361,6 +489,9 @@ export class ImageBedView extends ItemView {
 		}
 
 		if (this.activeStackId && !sections.stacks.some((group) => group.id === this.activeStackId)) {
+			this.clearStackHoverTimers();
+			this.stackIsPinned = false;
+			this.suppressHoverPeek = false;
 			this.activeStackId = null;
 		}
 
@@ -524,10 +655,21 @@ export class ImageBedView extends ItemView {
 	): void {
 		const mode = this.plugin.settings.stackInteractionMode;
 		const isExpanded = mode !== "focus" && this.activeStackId === group.id;
+		const isPinned = isExpanded && this.stackIsPinned;
 		const stackEl = grid.createDiv({
-			cls: `picbutler-stack-slot is-mode-${mode}${isExpanded ? " is-expanded is-open" : ""}`,
+			cls: `picbutler-stack-slot is-mode-${mode}${isExpanded ? " is-expanded is-open" : ""}${
+				isPinned ? " is-pinned" : ""
+			}`,
 		});
 		stackEl.dataset.stackId = group.id;
+		if (mode === "in-place") {
+			stackEl.addEventListener("pointerenter", (event) =>
+				this.handleStackPointerEnter(group.id, event)
+			);
+			stackEl.addEventListener("pointerleave", (event) =>
+				this.handleStackPointerLeave(group.id, event)
+			);
+		}
 
 		if (mode === "push" && isExpanded) {
 			const placement = getPushStackPlacement(index, columnCount);
@@ -552,7 +694,7 @@ export class ImageBedView extends ItemView {
 			});
 			toggleButton.addEventListener("click", (event) => {
 				event.stopPropagation();
-				this.toggleStack(group.id);
+				this.pinStack(group.id);
 			});
 		}
 
@@ -582,7 +724,7 @@ export class ImageBedView extends ItemView {
 			if (isExpanded) {
 				this.openStackDetail(group);
 			} else {
-				this.toggleStack(group.id);
+				this.pinStack(group.id);
 			}
 		});
 		const metaRow = copy.createDiv({ cls: "picbutler-stack-meta-row" });
@@ -592,6 +734,29 @@ export class ImageBedView extends ItemView {
 		});
 
 		if (isExpanded) {
+			if (mode === "in-place") {
+				const pinButton = metaRow.createEl("button", {
+					cls: `picbutler-stack-pin${this.stackIsPinned ? " is-active" : ""}`,
+					attr: {
+						type: "button",
+						"aria-label": this.stackIsPinned
+							? `Unpin ${group.label}`
+							: `Pin ${group.label}`,
+						"aria-pressed": String(this.stackIsPinned),
+						title: this.stackIsPinned ? "Unpin stack" : "Keep stack open",
+					},
+				});
+				setIcon(pinButton, "pin");
+				pinButton.addEventListener("click", (event) => {
+					event.stopPropagation();
+					if (this.stackIsPinned) {
+						this.unpinActiveStack(group.id);
+					} else {
+						this.pinActiveStack(group.id);
+					}
+				});
+			}
+
 			const closeButton = metaRow.createEl("button", {
 				cls: "picbutler-stack-close",
 				attr: {
@@ -620,6 +785,13 @@ export class ImageBedView extends ItemView {
 			(previewIndex) => {
 				const file = previewFiles[previewIndex];
 				if (file) {
+					if (
+						mode === "in-place" &&
+						this.activeStackId === group.id &&
+						!this.stackIsPinned
+					) {
+						this.pinActiveStack(group.id, false);
+					}
 					void this.app.workspace.getLeaf("tab").openFile(file);
 				}
 			},
@@ -756,6 +928,9 @@ export class ImageBedView extends ItemView {
 	}
 
 	private openStackDetail(group: ImageBedStack): void {
+		this.clearStackHoverTimers();
+		this.stackIsPinned = false;
+		this.suppressHoverPeek = false;
 		this.detailReturnStackId = group.id;
 		this.detailReturnScrollTop = this.getScrollContainer()?.scrollTop ?? 0;
 		this.activeStackId = null;
@@ -770,6 +945,8 @@ export class ImageBedView extends ItemView {
 		this.detailStackId = null;
 		this.detailReturnStackId = null;
 		this.activeStackId = returnStackId;
+		this.stackIsPinned = returnStackId !== null;
+		this.suppressHoverPeek = false;
 		this.focusStackIdAfterRender = returnStackId;
 		this.pendingScrollTop = this.detailReturnScrollTop;
 		this.refreshContent(true);
@@ -780,13 +957,41 @@ export class ImageBedView extends ItemView {
 		return container instanceof HTMLElement ? container : null;
 	}
 
-	private toggleStack(groupId: string): void {
-		this.activeStackId = this.activeStackId === groupId ? null : groupId;
+	private pinStack(groupId: string): void {
+		this.clearStackHoverTimers();
+		this.suppressHoverPeek = false;
+		this.activeStackId = groupId;
+		this.stackIsPinned = true;
+		this.focusStackIdAfterRender = groupId;
+		this.refreshContent(true);
+	}
+
+	private pinActiveStack(groupId: string, restoreFocus = true): void {
+		if (this.activeStackId !== groupId) {
+			return;
+		}
+		this.clearStackHoverTimers();
+		this.suppressHoverPeek = false;
+		this.stackIsPinned = true;
+		this.focusStackIdAfterRender = restoreFocus ? groupId : null;
+		this.refreshContent(true);
+	}
+
+	private unpinActiveStack(groupId: string): void {
+		if (this.activeStackId !== groupId) {
+			return;
+		}
+		this.clearStackHoverTimers();
+		this.suppressHoverPeek = false;
+		this.stackIsPinned = false;
 		this.focusStackIdAfterRender = groupId;
 		this.refreshContent(true);
 	}
 
 	private closeActiveStack(groupId: string): void {
+		this.clearStackHoverTimers();
+		this.suppressHoverPeek = this.isPointerOverStack(groupId);
+		this.stackIsPinned = false;
 		this.activeStackId = null;
 		this.focusStackIdAfterRender = groupId;
 		this.refreshContent(true);
@@ -807,10 +1012,7 @@ export class ImageBedView extends ItemView {
 		if (this.activeStackId) {
 			event.preventDefault();
 			event.stopImmediatePropagation();
-			const stackId = this.activeStackId;
-			this.activeStackId = null;
-			this.focusStackIdAfterRender = stackId;
-			this.refreshContent(true);
+			this.closeActiveStack(this.activeStackId);
 		}
 	}
 

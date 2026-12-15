@@ -1,5 +1,7 @@
 export const STACK_PREVIEW_LIMIT = 6;
 export const STACK_HAND_VIEW_INSET = 12;
+export const STACK_HOVER_PEEK_DELAY = 200;
+export const STACK_HOVER_PEEK_CLOSE_DELAY = 180;
 
 export type StackInteractionMode = "in-place" | "focus" | "push";
 
