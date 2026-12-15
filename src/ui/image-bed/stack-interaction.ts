@@ -22,6 +22,7 @@ export interface PushStackPlacement {
 export interface StackBrowsingOptions {
 	initialIndex?: number;
 	large?: boolean;
+	onActiveIndexChange?: (index: number) => void;
 }
 
 export interface StackBrowsingController {
@@ -61,6 +62,39 @@ export function getStackHandPositions(
 			z: active ? 100 : 20 - activeDistance,
 		};
 	});
+}
+
+export interface StackFanHorizontalSpan {
+	minX: number;
+	maxX: number;
+}
+
+export function getStackFanHorizontalSpan(
+	count: number,
+	activeIndex: number,
+	cardWidth: number,
+	cardHeight: number,
+	large = false
+): StackFanHorizontalSpan {
+	if (count <= 0 || cardWidth <= 0 || cardHeight <= 0) {
+		return { minX: 0, maxX: Math.max(0, cardWidth) };
+	}
+
+	let minX = Number.POSITIVE_INFINITY;
+	let maxX = Number.NEGATIVE_INFINITY;
+	for (const position of getStackHandPositions(count, activeIndex, large)) {
+		const radians = (position.rotation * Math.PI) / 180;
+		const scaledWidth = cardWidth * position.scale;
+		const scaledHeight = cardHeight * position.scale;
+		const halfWidth =
+			(Math.abs(Math.cos(radians)) * scaledWidth +
+				Math.abs(Math.sin(radians)) * scaledHeight) /
+			2;
+		const centerX = position.x + Math.sin(radians) * scaledHeight * 0.4;
+		minX = Math.min(minX, centerX - halfWidth);
+		maxX = Math.max(maxX, centerX + halfWidth);
+	}
+	return { minX, maxX };
 }
 
 export function applyStackHandPositions(
@@ -109,6 +143,7 @@ export function bindStackBrowsing(
 			surfaceEl.setAttribute("aria-activedescendant", activePreview.id);
 		}
 		statusEl.setText(statusForIndex(activeIndex));
+		options.onActiveIndexChange?.(activeIndex);
 	};
 
 	const cycle = (delta: number): void => {

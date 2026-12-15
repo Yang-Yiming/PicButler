@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
 	getPushStackPlacement,
+	getStackFanHorizontalSpan,
 	getStackHandShift,
 	getStackHandPositions,
 } from "../src/ui/image-bed/stack-interaction";
@@ -52,5 +53,20 @@ describe("stack interaction", () => {
 
 	it("centers a hand when the pane is narrower than the hand plus inset", () => {
 		expect(getStackHandShift(0, 370, 60, 400)).toBe(45);
+	});
+
+	it("measures the visible fan beyond the resting hand box", () => {
+		const span = getStackFanHorizontalSpan(4, 0, 144, 102);
+
+		expect(span.minX).toBeCloseTo(-76.32, 2);
+		expect(span.maxX).toBeCloseTo(214.14, 2);
+	});
+
+	it("mirrors the visible fan when the active card moves across the stack", () => {
+		const leftActive = getStackFanHorizontalSpan(4, 0, 144, 102);
+		const rightActive = getStackFanHorizontalSpan(4, 3, 144, 102);
+
+		expect(leftActive.minX).toBeCloseTo(-rightActive.maxX, 5);
+		expect(leftActive.maxX).toBeCloseTo(-rightActive.minX, 5);
 	});
 });
