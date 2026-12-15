@@ -1,4 +1,5 @@
 export const STACK_PREVIEW_LIMIT = 6;
+export const STACK_HAND_VIEW_INSET = 12;
 
 export type StackInteractionMode = "in-place" | "focus" | "push";
 
@@ -117,26 +118,40 @@ export function bindStackBrowsing(
 
 	surfaceEl.tabIndex = 0;
 	surfaceEl.setAttribute("role", "listbox");
+
+	const previewIndexFromTarget = (target: EventTarget | null): number | null => {
+		if (!(target instanceof Element)) {
+			return null;
+		}
+		const preview = target.closest<HTMLElement>(".picbutler-stack-preview");
+		if (!preview || !surfaceEl.contains(preview)) {
+			return null;
+		}
+		const index = Number(preview.dataset.previewIndex);
+		return Number.isInteger(index) && index >= 0 && index < previewCount ? index : null;
+	};
+
 	surfaceEl.addEventListener("pointermove", (event) => {
 		if (previewCount <= 1) {
 			return;
 		}
-		const rect = surfaceEl.getBoundingClientRect();
-		if (rect.width <= 0) {
-			return;
-		}
-		const ratio = Math.max(0, Math.min(0.999, (event.clientX - rect.left) / rect.width));
-		const nextIndex = Math.min(previewCount - 1, Math.floor(ratio * previewCount));
-		const activeCenter = (activeIndex + 0.5) / previewCount;
-		if (Math.abs(ratio - activeCenter) > 0.035) {
-			setActiveIndex(nextIndex);
+		const hoveredIndex = previewIndexFromTarget(event.target);
+		if (hoveredIndex !== null && hoveredIndex !== activeIndex) {
+			setActiveIndex(hoveredIndex);
 		}
 	});
 
 	surfaceEl.addEventListener("click", (event) => {
+		if (event.target instanceof Element && event.target.closest("button, a")) {
+			return;
+		}
 		event.preventDefault();
 		event.stopPropagation();
-		onOpen(activeIndex);
+		const clickedIndex = previewIndexFromTarget(event.target);
+		if (clickedIndex !== null && clickedIndex !== activeIndex) {
+			setActiveIndex(clickedIndex);
+		}
+		onOpen(clickedIndex ?? activeIndex);
 	});
 
 	surfaceEl.addEventListener("keydown", (event) => {
@@ -196,6 +211,21 @@ export function getStackColumnCount(gridEl: HTMLElement): number {
 		return 1;
 	}
 	return Math.max(1, columns.split(/\s+/).length);
+}
+
+export function getStackHandShift(
+	handLeft: number,
+	handWidth: number,
+	boundsLeft: number,
+	boundsRight: number,
+	inset = STACK_HAND_VIEW_INSET
+): number {
+	const minLeft = boundsLeft + inset;
+	const maxLeft = boundsRight - inset - handWidth;
+	if (maxLeft < minLeft) {
+		return (boundsLeft + boundsRight - handWidth) / 2 - handLeft;
+	}
+	return Math.min(Math.max(handLeft, minLeft), maxLeft) - handLeft;
 }
 
 export function captureStackRects(gridEl: HTMLElement): Map<string, DOMRect> {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
 	getPushStackPlacement,
+	getStackHandShift,
 	getStackHandPositions,
 } from "../src/ui/image-bed/stack-interaction";
 
@@ -38,5 +39,18 @@ describe("stack interaction", () => {
 			row: 2,
 			anchorPercent: 25,
 		});
+	});
+
+	it("leaves a hand that already fits inside the pane untouched", () => {
+		expect(getStackHandShift(200, 370, 60, 1000)).toBe(0);
+	});
+
+	it("nudges a hand back inside the pane when it would be clipped", () => {
+		expect(getStackHandShift(-30, 370, 60, 1000)).toBe(102);
+		expect(getStackHandShift(700, 370, 60, 1000)).toBe(-82);
+	});
+
+	it("centers a hand when the pane is narrower than the hand plus inset", () => {
+		expect(getStackHandShift(0, 370, 60, 400)).toBe(45);
 	});
 });

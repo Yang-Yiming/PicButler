@@ -27,6 +27,7 @@ import {
 	captureStackRects,
 	getPushStackPlacement,
 	getStackColumnCount,
+	getStackHandShift,
 	STACK_PREVIEW_LIMIT,
 } from "./image-bed/stack-interaction";
 import { PreviewModal } from "./preview-modal";
@@ -563,6 +564,9 @@ export class ImageBedView extends ItemView {
 		for (const [previewIndex, file] of previewFiles.entries()) {
 			previews.push(this.createStackPreview(previewContainer, group, file, previewIndex, isExpanded));
 		}
+		if (isExpanded) {
+			this.alignStackHand(stackEl, deck, previewContainer);
+		}
 
 		const caption = stackEl.createDiv({ cls: "picbutler-stack-caption" });
 		const titleRow = caption.createDiv({ cls: "picbutler-stack-title-row" });
@@ -570,7 +574,7 @@ export class ImageBedView extends ItemView {
 		const titleButton = copy.createEl("button", {
 			cls: "picbutler-stack-name",
 			text: group.label,
-			attr: { type: "button" },
+			attr: { type: "button", "aria-expanded": String(isExpanded) },
 		});
 		titleButton.title = group.label;
 		titleButton.addEventListener("click", (event) => {
@@ -581,21 +585,35 @@ export class ImageBedView extends ItemView {
 				this.toggleStack(group.id);
 			}
 		});
-		const statusEl = copy.createDiv({
+		const metaRow = copy.createDiv({ cls: "picbutler-stack-meta-row" });
+		const statusEl = metaRow.createDiv({
 			cls: "picbutler-stack-meta",
 			text: isExpanded ? "" : this.getStackMetaText(group),
 		});
+
+		if (isExpanded) {
+			const closeButton = metaRow.createEl("button", {
+				cls: "picbutler-stack-close",
+				attr: {
+					type: "button",
+					"aria-label": `Close ${group.label}`,
+					title: "Close stack browser",
+				},
+			});
+			setIcon(closeButton, "x");
+			closeButton.addEventListener("click", (event) => {
+				event.stopPropagation();
+				this.closeActiveStack(group.id);
+			});
+		}
 
 		if (!isExpanded) {
 			return;
 		}
 
-		const surface = previewContainer.createDiv({
-			cls: "picbutler-stack-hand-hit",
-			attr: { "aria-label": `Browse ${group.label}` },
-		});
+		previewContainer.setAttribute("aria-label", `Browse ${group.label}`);
 		bindStackBrowsing(
-			surface,
+			previewContainer,
 			statusEl,
 			previews,
 			(previewIndex) => this.getStackPreviewStatus(group, previewIndex, previewFiles),
@@ -680,10 +698,7 @@ export class ImageBedView extends ItemView {
 		for (const [index, file] of previewFiles.entries()) {
 			previews.push(this.createStackPreview(hand, group, file, index, true));
 		}
-		const surface = hand.createDiv({
-			cls: "picbutler-stack-hand-hit is-focus-hand",
-			attr: { "aria-label": `Browse ${group.label}` },
-		});
+		hand.setAttribute("aria-label", `Browse ${group.label}`);
 		const titleButton = wrap.createEl("button", {
 			cls: "picbutler-focus-title",
 			text: group.label,
@@ -692,7 +707,7 @@ export class ImageBedView extends ItemView {
 		titleButton.addEventListener("click", () => this.openStackDetail(group));
 		const statusEl = wrap.createDiv({ cls: "picbutler-focus-status", text: "" });
 		bindStackBrowsing(
-			surface,
+			hand,
 			statusEl,
 			previews,
 			(index) => this.getStackPreviewStatus(group, index, previewFiles),
@@ -724,6 +739,16 @@ export class ImageBedView extends ItemView {
 			return base;
 		}
 		return `${base} · ${group.visibleFiles.length} matching`;
+	}
+
+	private alignStackHand(stackEl: HTMLElement, deck: HTMLElement, hand: HTMLElement): void {
+		const bounds = this.browserContentEl?.getBoundingClientRect();
+		if (!bounds || hand.offsetWidth === 0) {
+			return;
+		}
+		const handLeft = deck.getBoundingClientRect().left + hand.offsetLeft - hand.offsetWidth / 2;
+		const shift = getStackHandShift(handLeft, hand.offsetWidth, bounds.left, bounds.right);
+		stackEl.style.setProperty("--picbutler-hand-shift", `${shift}px`);
 	}
 
 	private toElementId(value: string): string {
@@ -797,13 +822,13 @@ export class ImageBedView extends ItemView {
 		this.focusStackIdAfterRender = null;
 		window.setTimeout(() => {
 			const focusStageSurface = this.browserContentEl?.querySelector<HTMLElement>(
-				".picbutler-focus-stage .picbutler-stack-hand-hit"
+				".picbutler-focus-stage .picbutler-stack-hand"
 			);
 			const stackEl = Array.from(
 				this.browserContentEl?.querySelectorAll<HTMLElement>("[data-stack-id]") ?? []
 			).find((element) => element.dataset.stackId === stackId);
 			const focusTarget = focusStageSurface
-				?? stackEl?.querySelector<HTMLElement>(".picbutler-stack-hand-hit")
+				?? stackEl?.querySelector<HTMLElement>(".picbutler-stack-hand")
 				?? stackEl?.querySelector<HTMLButtonElement>(".picbutler-stack-toggle-hit");
 			focusTarget?.focus({ preventScroll: true });
 		}, 0);
