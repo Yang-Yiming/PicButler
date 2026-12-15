@@ -1,6 +1,6 @@
 import { MarkdownView, Notice, Plugin, TFile, WorkspaceLeaf } from "obsidian";
 import { PreviewModal } from "./ui/preview-modal";
-import { DEFAULT_SETTINGS, PicButlerSettings, PicButlerSettingTab } from "./settings";
+import { DEFAULT_SETTINGS, normalizeStackInteractionMode, PicButlerSettings, PicButlerSettingTab } from "./settings";
 import { Logger } from "./utils/logger";
 import { FileOrganizer } from "./utils/organizer";
 import {
@@ -302,6 +302,7 @@ export default class PicButlerPlugin extends Plugin {
 		this.settings.namingRule = validateNamingRule(this.settings.namingRule);
 		this.settings.subImageBeds = this.normalizeSubImageBeds(this.settings.subImageBeds);
 		this.settings.selectedImageBedId = this.validateSelectedImageBedId(this.settings.selectedImageBedId);
+		this.settings.stackInteractionMode = normalizeStackInteractionMode(this.settings.stackInteractionMode);
 		this.updateRoutingState();
 		Logger.setLogLevel(this.settings.logLevel);
 	}
@@ -316,6 +317,13 @@ export default class PicButlerPlugin extends Plugin {
 			await this.initGui();
 		}
 		this.refreshRibbonIcon();
+	}
+
+	refreshImageBedViews(): void {
+		for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_IMAGE_BED)) {
+			const view = leaf.view as { refreshFromSettings?: () => void };
+			view.refreshFromSettings?.();
+		}
 	}
 
 	async initGui(): Promise<void> {
