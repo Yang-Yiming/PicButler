@@ -19,8 +19,63 @@ export interface ImageBedSections {
 	looseFiles: TFile[];
 }
 
-const VIDEO_EXTENSIONS = new Set(["mp4", "webm", "ogg", "mov", "avi", "mkv"]);
+export type MediaKind = "image" | "video" | "audio" | "other";
+export type MediaSortBy = "recent" | "name" | "size";
+
+export const IMAGE_EXTENSIONS = new Set([
+	"png", "jpg", "jpeg", "gif", "svg", "webp", "bmp", "ico", "tiff", "avif",
+]);
+const VIDEO_EXTENSIONS = new Set(["mp4", "webm", "mov", "avi", "mkv"]);
 const AUDIO_EXTENSIONS = new Set(["mp3", "wav", "ogg", "flac", "aac", "m4a"]);
+
+export function getMediaKind(extension: string): MediaKind {
+	const ext = extension.toLowerCase();
+	if (IMAGE_EXTENSIONS.has(ext)) {
+		return "image";
+	}
+	if (VIDEO_EXTENSIONS.has(ext)) {
+		return "video";
+	}
+	if (AUDIO_EXTENSIONS.has(ext)) {
+		return "audio";
+	}
+	return "other";
+}
+
+export function compareFiles(a: TFile, b: TFile, sortBy: MediaSortBy): number {
+	if (sortBy === "name") {
+		return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" });
+	}
+	if (sortBy === "size" && b.stat.size !== a.stat.size) {
+		return b.stat.size - a.stat.size;
+	}
+	return b.stat.mtime - a.stat.mtime;
+}
+
+export function sortFiles(files: TFile[], sortBy: MediaSortBy): TFile[] {
+	return [...files].sort((a, b) => compareFiles(a, b, sortBy));
+}
+
+export function sortStacks<T extends ImageBedGroup>(stacks: T[], sortBy: MediaSortBy): T[] {
+	return [...stacks].sort((a, b) => {
+		if (sortBy === "name") {
+			return a.label.localeCompare(b.label, undefined, { numeric: true, sensitivity: "base" });
+		}
+		if (sortBy === "size" && b.totalSize !== a.totalSize) {
+			return b.totalSize - a.totalSize;
+		}
+		return b.latestMtime - a.latestMtime || a.label.localeCompare(b.label);
+	});
+}
+
+/** Files to show for a stack cover/scrub: matching files first, then the rest. */
+export function getStackPreviewFiles(stack: ImageBedStack): TFile[] {
+	if (stack.visibleFiles.length === stack.files.length) {
+		return stack.files;
+	}
+	const visiblePaths = new Set(stack.visibleFiles.map((file) => file.path));
+	return [...stack.visibleFiles, ...stack.files.filter((file) => !visiblePaths.has(file.path))];
+}
 
 export function formatFileSize(bytes: number): string {
 	if (bytes < 1024) {
@@ -39,12 +94,15 @@ export function formatDate(timestamp: number): string {
 }
 
 export function getFileIconName(extension: string): string {
-	const ext = extension.toLowerCase();
-	if (VIDEO_EXTENSIONS.has(ext)) {
+	const kind = getMediaKind(extension);
+	if (kind === "video") {
 		return "video";
 	}
-	if (AUDIO_EXTENSIONS.has(ext)) {
+	if (kind === "audio") {
 		return "music";
+	}
+	if (kind === "image") {
+		return "image";
 	}
 	return "file-text";
 }

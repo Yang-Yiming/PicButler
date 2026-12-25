@@ -1,6 +1,7 @@
 import { MarkdownView, Notice, Plugin, TFile, WorkspaceLeaf } from "obsidian";
 import { PreviewModal } from "./ui/preview-modal";
-import { DEFAULT_SETTINGS, normalizeStackInteractionMode, PicButlerSettings, PicButlerSettingTab } from "./settings";
+import { DEFAULT_SETTINGS, PicButlerSettings, PicButlerSettingTab } from "./settings";
+import { normalizeBrowserPrefs } from "./ui/image-bed/prefs";
 import { Logger } from "./utils/logger";
 import { FileOrganizer } from "./utils/organizer";
 import {
@@ -302,7 +303,9 @@ export default class PicButlerPlugin extends Plugin {
 		this.settings.namingRule = validateNamingRule(this.settings.namingRule);
 		this.settings.subImageBeds = this.normalizeSubImageBeds(this.settings.subImageBeds);
 		this.settings.selectedImageBedId = this.validateSelectedImageBedId(this.settings.selectedImageBedId);
-		this.settings.stackInteractionMode = normalizeStackInteractionMode(this.settings.stackInteractionMode);
+		this.settings.browserPrefs = normalizeBrowserPrefs(this.settings.browserPrefs);
+		// Legacy key from the old three-mode stack browser; no longer used.
+		Reflect.deleteProperty(this.settings, "stackInteractionMode");
 		this.updateRoutingState();
 		Logger.setLogLevel(this.settings.logLevel);
 	}
@@ -330,7 +333,7 @@ export default class PicButlerPlugin extends Plugin {
 		if (this.guiRegistered) {
 			return;
 		}
-		const { ImageBedView } = await import("./ui/image-bed-view");
+		const { ImageBedView } = await import("./ui/image-bed/view");
 		this.registerView(VIEW_TYPE_IMAGE_BED, (leaf) => new ImageBedView(leaf, this));
 		this.guiRegistered = true;
 	}

@@ -9,7 +9,7 @@ import {
 	SubImageBedSettings,
 } from "./utils/sub-imagebeds";
 import { validateImageBedPath, validateNamingRule } from "./utils/validation";
-import type { StackInteractionMode } from "./ui/image-bed/stack-interaction";
+import { BrowserPrefs, DEFAULT_BROWSER_PREFS } from "./ui/image-bed/prefs";
 
 export interface PicButlerSettings {
 	imageBedPath: string;
@@ -17,7 +17,7 @@ export interface PicButlerSettings {
 	autoProcessPasted: boolean;
 	allowedExtensions: string[];
 	enableGui: boolean;
-	stackInteractionMode: StackInteractionMode;
+	browserPrefs: BrowserPrefs;
 	logLevel: LogLevel;
 	safetyBufferMinutes: number;
 	useSystemTrash: boolean;
@@ -27,17 +27,13 @@ export interface PicButlerSettings {
 	selectedImageBedId: string | null;
 }
 
-export function normalizeStackInteractionMode(value: unknown): StackInteractionMode {
-	return value === "focus" || value === "push" ? value : "in-place";
-}
-
 export const DEFAULT_SETTINGS: PicButlerSettings = {
 	imageBedPath: "PicButler",
 	namingRule: "{{date}}_{{originalname}}",
 	autoProcessPasted: true,
 	allowedExtensions: ["png", "jpg", "jpeg", "gif", "svg", "webp", "mp4", "webm", "ogg", "mp3", "wav", "pdf"],
 	enableGui: true,
-	stackInteractionMode: "in-place",
+	browserPrefs: { ...DEFAULT_BROWSER_PREFS, collapsedSections: [] },
 	logLevel: LogLevel.WARN,
 	safetyBufferMinutes: 1,
 	useSystemTrash: false,
@@ -235,22 +231,6 @@ export class PicButlerSettingTab extends PluginSettingTab {
 					this.plugin.settings.enableGui = value;
 					await this.plugin.saveSettings();
 				})
-			);
-
-		new Setting(containerEl)
-			.setName("Stack browsing style")
-			.setDesc("Choose how stacks expand. In place opens after a short hover and pins on click; focus and push open on click.")
-			.addDropdown((dropdown) =>
-				dropdown
-					.addOption("in-place", "In place — overlay without reflow")
-					.addOption("focus", "Focus stage — browse in a dimmed stage")
-					.addOption("push", "Push aside — expand and reflow stacks")
-					.setValue(this.plugin.settings.stackInteractionMode)
-					.onChange(async (value) => {
-						this.plugin.settings.stackInteractionMode = normalizeStackInteractionMode(value);
-						await this.plugin.saveSettings();
-						this.plugin.refreshImageBedViews();
-					})
 			);
 
 		new Setting(containerEl)

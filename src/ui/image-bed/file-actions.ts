@@ -1,0 +1,61 @@
+import { App, Notice, TFile } from "obsidian";
+import type PicButlerPlugin from "../../main";
+import { ConfirmationModal } from "../confirmation-modal";
+import { PreviewModal } from "../preview-modal";
+
+export function openInNewTab(app: App, file: TFile): void {
+	void app.workspace.getLeaf("tab").openFile(file);
+}
+
+export async function copyMarkdownLinks(app: App, files: TFile[]): Promise<void> {
+	if (files.length === 0) {
+		return;
+	}
+	const sourcePath = app.workspace.getActiveFile()?.path ?? "";
+	const text = files.map((file) => app.fileManager.generateMarkdownLink(file, sourcePath)).join("\n");
+	try {
+		await navigator.clipboard.writeText(text);
+		new Notice(files.length === 1 ? "Link copied to clipboard." : `Copied ${files.length} links to clipboard.`);
+	} catch {
+		new Notice("Could not access the clipboard.");
+	}
+}
+
+/** Asks for confirmation, then trashes the files. Resolves true once deletion finished. */
+export function confirmTrashFiles(plugin: PicButlerPlugin, files: TFile[]): Promise<boolean> {
+	const destination = plugin.settings.useSystemTrash ? "the system trash" : "Obsidian's .trash folder";
+	const message = files.length === 1
+		? `Delete “${files[0]?.name ?? ""}”? It will be sent to ${destination}.`
+		: `Delete ${files.length} selected files? They will be sent to ${destination}.`;
+
+	return new Promise((resolve) => {
+		new ConfirmationModal(
+			plugin.app,
+			message,
+			async () => {
+				for (const file of files) {
+					await plugin.app.fileManager.trashFile(file);
+				}
+				new Notice(files.length === 1 ? `Deleted ${files[0]?.name ?? "file"}.` : `Deleted ${files.length} files.`);
+				resolve(true);
+			},
+			() => resolve(false)
+		).open();
+	});
+}
+
+export async function previewAndClearUnusedFiles(plugin: PicButlerPlugin, onDone: () => void): Promise<void> {
+	const result = await plugin.organizer.clearUnusedFiles(true);
+	if (!result || result.filesToDelete.length === 0) {
+		return;
+	}
+	new PreviewModal(
+		plugin.app,
+		"Clear unused files",
+		result.filesToDelete.map((file) => ({ label: file.path, file })),
+		async () => {
+			await plugin.organizer.clearUnusedFiles();
+			onDone();
+		}
+	).open();
+}

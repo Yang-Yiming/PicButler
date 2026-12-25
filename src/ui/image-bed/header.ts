@@ -1,0 +1,147 @@
+import { setIcon } from "obsidian";
+import type { ImageBedViewMode } from "./media";
+
+export interface HeaderHandlers {
+	onImageBedMenu: (anchor: HTMLElement) => void;
+	onSearch: (query: string) => void;
+	onViewMode: (mode: ImageBedViewMode) => void;
+	onToggleSelect: () => void;
+	onMoreMenu: (anchor: HTMLElement) => void;
+}
+
+export interface HeaderState {
+	imageBedName: string;
+	imageBedPath: string;
+	query: string;
+	viewMode: ImageBedViewMode;
+	selecting: boolean;
+	stats: string;
+}
+
+export interface HeaderController {
+	update: (state: HeaderState) => void;
+	focusSearch: () => void;
+}
+
+const VIEW_MODES: Array<{ mode: ImageBedViewMode; icon: string; label: string }> = [
+	{ mode: "stacks", icon: "layers", label: "Stacks" },
+	{ mode: "files", icon: "layout-grid", label: "All files" },
+];
+
+function iconButton(parent: HTMLElement, icon: string, label: string, cls = ""): HTMLElement {
+	const button = parent.createDiv({
+		cls: `clickable-icon picbutler-header-button ${cls}`.trim(),
+		attr: { role: "button", tabindex: "0", "aria-label": label },
+	});
+	setIcon(button, icon);
+	return button;
+}
+
+function onActivate(el: HTMLElement, handler: () => void): void {
+	el.addEventListener("click", handler);
+	el.addEventListener("keydown", (event) => {
+		if (event.key === "Enter" || event.key === " ") {
+			event.preventDefault();
+			handler();
+		}
+	});
+}
+
+export function createHeader(parent: HTMLElement, handlers: HeaderHandlers): HeaderController {
+	const header = parent.createDiv({ cls: "picbutler-header" });
+	const row = header.createDiv({ cls: "picbutler-header-row" });
+
+	const bedButton = row.createDiv({
+		cls: "picbutler-bed-button",
+		attr: { role: "button", tabindex: "0", "aria-haspopup": "menu" },
+	});
+	const bedName = bedButton.createSpan({ cls: "picbutler-bed-name" });
+	setIcon(bedButton.createSpan({ cls: "picbutler-bed-chevron" }), "chevron-down");
+	onActivate(bedButton, () => handlers.onImageBedMenu(bedButton));
+
+	const search = row.createDiv({ cls: "picbutler-search" });
+	setIcon(search.createSpan({ cls: "picbutler-search-icon" }), "search");
+	const input = search.createEl("input", {
+		type: "search",
+		attr: { placeholder: "Search", "aria-label": "Search media", spellcheck: "false" },
+	});
+	const clear = search.createDiv({
+		cls: "picbutler-search-clear clickable-icon",
+		attr: { role: "button", "aria-label": "Clear search" },
+	});
+	setIcon(clear, "x");
+
+	let searchTimer: number | null = null;
+	const emitSearch = (immediate: boolean): void => {
+		if (searchTimer !== null) {
+			window.clearTimeout(searchTimer);
+		}
+		search.toggleClass("has-value", input.value.length > 0);
+		if (immediate) {
+			handlers.onSearch(input.value);
+			return;
+		}
+		searchTimer = window.setTimeout(() => {
+			searchTimer = null;
+			handlers.onSearch(input.value);
+		}, 120);
+	};
+	input.addEventListener("input", () => emitSearch(false));
+	input.addEventListener("keydown", (event) => {
+		if (event.key === "Escape" && input.value) {
+			event.preventDefault();
+			event.stopPropagation();
+			input.value = "";
+			emitSearch(true);
+		}
+	});
+	clear.addEventListener("click", () => {
+		input.value = "";
+		emitSearch(true);
+		input.focus();
+	});
+
+	const tools = row.createDiv({ cls: "picbutler-header-tools" });
+	const modeSwitch = tools.createDiv({
+		cls: "picbutler-mode-switch",
+		attr: { role: "radiogroup", "aria-label": "Media view" },
+	});
+	const modeButtons = new Map<ImageBedViewMode, HTMLElement>();
+	for (const { mode, icon, label } of VIEW_MODES) {
+		const button = iconButton(modeSwitch, icon, label, "picbutler-mode-button");
+		button.setAttribute("role", "radio");
+		onActivate(button, () => handlers.onViewMode(mode));
+		modeButtons.set(mode, button);
+	}
+
+	const selectButton = iconButton(tools, "check-square", "Select files");
+	onActivate(selectButton, () => handlers.onToggleSelect());
+	const moreButton = iconButton(tools, "more-horizontal", "More options");
+	onActivate(moreButton, () => handlers.onMoreMenu(moreButton));
+
+	const stats = header.createDiv({ cls: "picbutler-header-stats" });
+
+	return {
+		update(state: HeaderState): void {
+			bedName.setText(state.imageBedName);
+			bedButton.setAttribute("aria-label", `Image bed: ${state.imageBedName}. Change image bed`);
+			bedButton.title = state.imageBedPath;
+			if (document.activeElement !== input && input.value !== state.query) {
+				input.value = state.query;
+			}
+			search.toggleClass("has-value", input.value.length > 0);
+			for (const [mode, button] of modeButtons) {
+				const active = mode === state.viewMode;
+				button.toggleClass("is-active", active);
+				button.setAttribute("aria-checked", String(active));
+			}
+			selectButton.toggleClass("is-active", state.selecting);
+			selectButton.setAttribute("aria-pressed", String(state.selecting));
+			stats.setText(state.stats);
+		},
+		focusSearch(): void {
+			input.focus();
+			input.select();
+		},
+	};
+}
