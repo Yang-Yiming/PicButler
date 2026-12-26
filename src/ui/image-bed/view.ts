@@ -82,7 +82,7 @@ export class ImageBedView extends ItemView {
 	private lastPointerType = "mouse";
 	private scrubTile: HTMLElement | null = null;
 	private wheelAccumulator = 0;
-	private savePrefs = debounce(() => void this.plugin.saveSettings(), 400, true);
+	private savePrefs = debounce(() => void this.plugin.saveSettings(false), 400, true);
 
 	constructor(leaf: WorkspaceLeaf, plugin: PicButlerPlugin) {
 		super(leaf);
@@ -381,7 +381,7 @@ export class ImageBedView extends ItemView {
 		}
 		this.bedId = id;
 		this.plugin.settings.selectedImageBedId = id;
-		void this.plugin.saveSettings();
+		void this.plugin.saveSettings(false);
 		this.detail = null;
 		this.openStackId = null;
 		this.selected.clear();
@@ -636,7 +636,12 @@ export class ImageBedView extends ItemView {
 			setSortBy: (sortBy) => this.updatePrefs({ sortBy }, true),
 			setTileSize: (tileSize) => this.updatePrefs({ tileSize }, false),
 			setThumbnailFit: (thumbnailFit) => this.updatePrefs({ thumbnailFit }, false),
-			clearUnused: () => void previewAndClearUnusedFiles(this.plugin, () => this.refresh()),
+			clearUnused: () =>
+				void previewAndClearUnusedFiles(
+					this.plugin,
+					resolveImageBed(this.plugin.settings, this.bedId).path,
+					() => this.refresh()
+				),
 		});
 	}
 

@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { FileOrganizer } from '../src/utils/organizer';
-import { generateNewName, getUpdatedContent, getAllLinksInText } from '../src/utils/image-processor';
+import { generateNewName, getBatchUpdatedContent, getUpdatedContent, getAllLinksInText } from '../src/utils/image-processor';
 import { getUniquePath, ensureFolderExists } from '../src/utils/file-utils';
 import { mockApp, mockPlugin, TFile, TFolder, Editor } from './mocks';
 
@@ -240,6 +240,66 @@ describe('FileOrganizer', () => {
             const content = '![[assets/image.png]] ![[images/image.png]]';
             const updated = getUpdatedContent(content, 'image.png', newFile, activeNote, genLink, 'assets/image.png');
             expect(updated).toBe('![[PicButler/2024/image.png]] ![[images/image.png]]');
+        });
+
+        it('should preserve links inside fenced and inline code blocks', () => {
+            mockApp.fileManager.generateMarkdownLink.mockImplementation((file) => `[[${file.path}]]`);
+            const content = 'Real: ![[image.png]]\n```\nExample: ![[image.png]]\n```\nInline: `![[image.png]]`';
+            const updated = getUpdatedContent(content, 'image.png', newFile, activeNote, genLink, oldFile.path);
+            expect(updated).toBe('Real: ![[PicButler/2024/image.png]]\n```\nExample: ![[image.png]]\n```\nInline: `![[image.png]]`');
+        });
+
+        it('should not throw on malformed percent signs in URLs', () => {
+            const percentFile = new TFile('PicButler/100%.png');
+            const content = '<img src="100%.png"> ![](100%.png)';
+            const updated = getUpdatedContent(content, '100%.png', percentFile, activeNote, genLink, 'old/100%.png');
+            expect(updated).toContain('PicButler/100%.png');
+        });
+
+        it('should preserve WikiLink subpath and alias', () => {
+            const pdfFile = new TFile('PicButler/doc.pdf');
+            mockApp.fileManager.generateMarkdownLink.mockImplementation((file, _src, subpath, alias) =>
+                `[[${file.path}${subpath ?? ''}${alias ? `|${alias}` : ''}]]`
+            );
+            const content = '![[doc.pdf#page=3]] and ![[doc.pdf#page=4|Page 4]]';
+            const updated = getUpdatedContent(content, 'doc.pdf', pdfFile, activeNote, genLink, 'old/doc.pdf');
+            expect(updated).toBe('![[PicButler/doc.pdf#page=3]] and ![[PicButler/doc.pdf#page=4|Page 4]]');
+        });
+
+        it('should preserve code blocks and subpaths in batch updates', () => {
+            const pdfFile = new TFile('PicButler/doc.pdf');
+            mockApp.fileManager.generateMarkdownLink.mockImplementation((file, _src, subpath, alias) =>
+                `[[${file.path}${subpath ?? ''}${alias ? `|${alias}` : ''}]]`
+            );
+            const content = '![[doc.pdf#page=2]] `![[doc.pdf#page=2]]`';
+            const updated = getBatchUpdatedContent(
+                content,
+                [{ oldName: 'doc.pdf', oldPath: 'old/doc.pdf', newFile: pdfFile }],
+                activeNote,
+                genLink
+            );
+            expect(updated).toBe('![[PicButler/doc.pdf#page=2]] `![[doc.pdf#page=2]]`');
+        });
+    });
+
+    describe('clearUnusedFiles scoping', () => {
+        it('should scan only the specified sub-imagebed path when provided', async () => {
+            const oldMtime = Date.now() - 10 * 60 * 1000;
+            const mainFile = new TFile('PicButler/main-unused.png', oldMtime);
+            const subFile = new TFile('Papers/_assets/sub-unused.png', oldMtime);
+            const mainFolder = new TFolder('PicButler');
+            mainFolder.children = [mainFile];
+            const subFolder = new TFolder('Papers/_assets');
+            subFolder.children = [subFile];
+
+            mockApp.vault.getAbstractFileByPath.mockImplementation((path) => {
+                if (path === 'PicButler') return mainFolder;
+                if (path === 'Papers/_assets') return subFolder;
+                return null;
+            });
+
+            const result = await organizer.clearUnusedFiles(true, 'Papers/_assets');
+            expect(result?.filesToDelete.map((f) => f.path)).toEqual(['Papers/_assets/sub-unused.png']);
         });
     });
 

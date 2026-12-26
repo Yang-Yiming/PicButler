@@ -189,51 +189,55 @@ export class FileOrganizer {
 		return isExtensionAllowed(file.extension, this.plugin.allowedExtensionsSet);
 	}
 
-	async clearUnusedFiles(dryRun = false): Promise<{ filesToDelete: TFile[] } | void> {
+	async clearUnusedFiles(
+		dryRun = false,
+		targetImageBedPath?: string
+	): Promise<{ filesToDelete: TFile[] } | void> {
 		if (!this.acquireLock()) {
 			return;
 		}
 
 		try {
-			return await this.clearUnusedFilesInternal(dryRun);
+			return await this.clearUnusedFilesInternal(dryRun, targetImageBedPath);
 		} finally {
 			this.releaseLock();
 		}
 	}
 
 	async reorganizeAllFiles(
-		dryRun = false
+		dryRun = false,
+		targetImageBedPath?: string
 	): Promise<{ filesToMove: Array<{ file: TFile; oldPath: string; newPath: string }> } | void> {
 		if (!this.acquireLock()) {
 			return;
 		}
 
 		try {
-			return await this.reorganizeAllFilesInternal(dryRun);
+			return await this.reorganizeAllFilesInternal(dryRun, targetImageBedPath);
 		} finally {
 			this.releaseLock();
 		}
 	}
 
-	async findDuplicates(): Promise<void> {
+	async findDuplicates(targetImageBedPath?: string): Promise<void> {
 		if (!this.acquireLock()) {
 			return;
 		}
 
 		try {
-			await this.findDuplicatesInternal();
+			await this.findDuplicatesInternal(targetImageBedPath);
 		} finally {
 			this.releaseLock();
 		}
 	}
 
-	async showStatistics(): Promise<void> {
+	async showStatistics(targetImageBedPath?: string): Promise<void> {
 		if (!this.acquireLock()) {
 			return;
 		}
 
 		try {
-			await this.showStatisticsInternal();
+			await this.showStatisticsInternal(targetImageBedPath);
 		} finally {
 			this.releaseLock();
 		}
@@ -362,8 +366,11 @@ export class FileOrganizer {
 		}
 	}
 
-	private async clearUnusedFilesInternal(dryRun: boolean): Promise<{ filesToDelete: TFile[] } | void> {
-		const { imageBedPath, folder, allFiles } = this.getImageBedFiles();
+	private async clearUnusedFilesInternal(
+		dryRun: boolean,
+		targetImageBedPath?: string
+	): Promise<{ filesToDelete: TFile[] } | void> {
+		const { imageBedPath, folder, allFiles } = this.getImageBedFiles(targetImageBedPath);
 		if (!folder) {
 			new Notice("Image bed folder not found.");
 			return;
@@ -406,7 +413,7 @@ export class FileOrganizer {
 		}
 
 		if (deletedCount > 0) {
-			await this.removeEmptyFolders(imageBedPath);
+			await this.removeEmptyFolders(imageBedPath, imageBedPath);
 			new Notice(`PicButler: Cleared ${deletedCount} unused files from the image bed.`);
 			return;
 		}
@@ -415,9 +422,10 @@ export class FileOrganizer {
 	}
 
 	private async reorganizeAllFilesInternal(
-		dryRun: boolean
+		dryRun: boolean,
+		targetImageBedPath?: string
 	): Promise<{ filesToMove: Array<{ file: TFile; oldPath: string; newPath: string }> } | void> {
-		const { imageBedPath, folder, allFiles } = this.getImageBedFiles();
+		const { imageBedPath, folder, allFiles } = this.getImageBedFiles(targetImageBedPath);
 		if (!folder) {
 			new Notice("Image bed folder not found.");
 			return;
@@ -454,7 +462,7 @@ export class FileOrganizer {
 			const content = await this.app.vault.cachedRead(noteFile);
 			for (const linkPath of getAllLinksInText(content)) {
 				const linkedFile = this.app.metadataCache.getFirstLinkpathDest(linkPath, noteFile.path);
-				if (!linkedFile || !linkedFile.path.startsWith(imageBedPath)) {
+				if (!linkedFile || (linkedFile.path !== imageBedPath && !linkedFile.path.startsWith(`${imageBedPath}/`))) {
 					continue;
 				}
 
@@ -517,7 +525,7 @@ export class FileOrganizer {
 		}
 
 		if (movedCount > 0) {
-			await this.removeEmptyFolders(imageBedPath);
+			await this.removeEmptyFolders(imageBedPath, imageBedPath);
 			new Notice(`PicButler: Successfully reorganized ${movedCount} files.`);
 			return;
 		}
@@ -525,9 +533,9 @@ export class FileOrganizer {
 		new Notice("No files need reorganizing.");
 	}
 
-	private async removeEmptyFolders(folderPath: string): Promise<void> {
+	private async removeEmptyFolders(folderPath: string, rootImageBedPath?: string): Promise<void> {
 		const normalizedPath = normalizePath(folderPath);
-		const rootPath = normalizePath(this.plugin.settings.imageBedPath);
+		const rootPath = normalizePath(rootImageBedPath ?? this.plugin.settings.imageBedPath);
 		const folder = this.app.vault.getAbstractFileByPath(normalizedPath);
 
 		if (!(folder instanceof TFolder)) {
@@ -536,7 +544,7 @@ export class FileOrganizer {
 
 		for (const child of folder.children) {
 			if (child instanceof TFolder) {
-				await this.removeEmptyFolders(child.path);
+				await this.removeEmptyFolders(child.path, rootPath);
 			}
 		}
 
@@ -568,8 +576,8 @@ export class FileOrganizer {
 			.join("");
 	}
 
-	private async findDuplicatesInternal(): Promise<void> {
-		const { folder, allFiles } = this.getImageBedFiles();
+	private async findDuplicatesInternal(targetImageBedPath?: string): Promise<void> {
+		const { folder, allFiles } = this.getImageBedFiles(targetImageBedPath);
 		if (!folder) {
 			new Notice("Image bed folder not found.");
 			return;
@@ -651,8 +659,8 @@ export class FileOrganizer {
 		Logger.info("Duplicate detection completed.", { duplicateGroups: duplicateGroups.length });
 	}
 
-	private async showStatisticsInternal(): Promise<void> {
-		const { folder, allFiles } = this.getImageBedFiles();
+	private async showStatisticsInternal(targetImageBedPath?: string): Promise<void> {
+		const { folder, allFiles } = this.getImageBedFiles(targetImageBedPath);
 		if (!folder) {
 			new Notice("Image bed folder not found.");
 			return;
@@ -695,8 +703,8 @@ export class FileOrganizer {
 		Logger.info("Statistics displayed.", { totalFiles: allFiles.length, totalSize, unusedCount });
 	}
 
-	private getImageBedFiles(): { imageBedPath: string; folder: TFolder | null; allFiles: TFile[] } {
-		const imageBedPath = normalizePath(this.plugin.settings.imageBedPath);
+	private getImageBedFiles(targetImageBedPath?: string): { imageBedPath: string; folder: TFolder | null; allFiles: TFile[] } {
+		const imageBedPath = normalizePath(targetImageBedPath ?? this.plugin.settings.imageBedPath);
 		const folder = this.app.vault.getAbstractFileByPath(imageBedPath);
 
 		if (!(folder instanceof TFolder)) {

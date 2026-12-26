@@ -1,5 +1,6 @@
 import { MarkdownView, Notice, Plugin, TFile, WorkspaceLeaf } from "obsidian";
 import { PreviewModal } from "./ui/preview-modal";
+import { ImageBedView } from "./ui/image-bed/view";
 import { DEFAULT_SETTINGS, PicButlerSettings, PicButlerSettingTab } from "./settings";
 import { normalizeBrowserPrefs } from "./ui/image-bed/prefs";
 import { Logger } from "./utils/logger";
@@ -50,7 +51,7 @@ export default class PicButlerPlugin extends Plugin {
 		this.addSettingTab(new PicButlerSettingTab(this.app, this));
 
 		if (this.settings.enableGui) {
-			await this.initGui();
+			this.initGui();
 		}
 
 		this.addCommand({
@@ -304,22 +305,27 @@ export default class PicButlerPlugin extends Plugin {
 		this.settings.subImageBeds = this.normalizeSubImageBeds(this.settings.subImageBeds);
 		this.settings.selectedImageBedId = this.validateSelectedImageBedId(this.settings.selectedImageBedId);
 		this.settings.browserPrefs = normalizeBrowserPrefs(this.settings.browserPrefs);
-		// Legacy key from the old three-mode stack browser; no longer used.
+		// Legacy keys no longer used.
 		Reflect.deleteProperty(this.settings, "stackInteractionMode");
+		Reflect.deleteProperty(this.settings, "useSystemTrash");
 		this.updateRoutingState();
 		Logger.setLogLevel(this.settings.logLevel);
 	}
 
-	async saveSettings(): Promise<void> {
+	async saveSettings(refreshViews = true): Promise<void> {
+		this.settings.selectedImageBedId = this.validateSelectedImageBedId(this.settings.selectedImageBedId);
 		this.updateExtensionsSet();
 		this.updateRoutingState();
 		await this.saveData(this.settings);
 		Logger.setLogLevel(this.settings.logLevel);
 
 		if (this.settings.enableGui) {
-			await this.initGui();
+			this.initGui();
 		}
 		this.refreshRibbonIcon();
+		if (refreshViews) {
+			this.refreshImageBedViews();
+		}
 	}
 
 	refreshImageBedViews(): void {
@@ -329,11 +335,10 @@ export default class PicButlerPlugin extends Plugin {
 		}
 	}
 
-	async initGui(): Promise<void> {
+	initGui(): void {
 		if (this.guiRegistered) {
 			return;
 		}
-		const { ImageBedView } = await import("./ui/image-bed/view");
 		this.registerView(VIEW_TYPE_IMAGE_BED, (leaf) => new ImageBedView(leaf, this));
 		this.guiRegistered = true;
 	}
@@ -359,7 +364,7 @@ export default class PicButlerPlugin extends Plugin {
 			return;
 		}
 
-		await this.initGui();
+		this.initGui();
 		const { workspace } = this.app;
 		let leaf: WorkspaceLeaf | null = null;
 		const leaves = workspace.getLeavesOfType(VIEW_TYPE_IMAGE_BED);

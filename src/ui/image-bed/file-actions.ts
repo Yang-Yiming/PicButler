@@ -23,10 +23,9 @@ export async function copyMarkdownLinks(app: App, files: TFile[]): Promise<void>
 
 /** Asks for confirmation, then trashes the files. Resolves true once deletion finished. */
 export function confirmTrashFiles(plugin: PicButlerPlugin, files: TFile[]): Promise<boolean> {
-	const destination = plugin.settings.useSystemTrash ? "the system trash" : "Obsidian's .trash folder";
 	const message = files.length === 1
-		? `Delete “${files[0]?.name ?? ""}”? It will be sent to ${destination}.`
-		: `Delete ${files.length} selected files? They will be sent to ${destination}.`;
+		? `Delete “${files[0]?.name ?? ""}”? It will be moved to trash.`
+		: `Delete ${files.length} selected files? They will be moved to trash.`;
 
 	return new Promise((resolve) => {
 		new ConfirmationModal(
@@ -44,8 +43,12 @@ export function confirmTrashFiles(plugin: PicButlerPlugin, files: TFile[]): Prom
 	});
 }
 
-export async function previewAndClearUnusedFiles(plugin: PicButlerPlugin, onDone: () => void): Promise<void> {
-	const result = await plugin.organizer.clearUnusedFiles(true);
+export async function previewAndClearUnusedFiles(
+	plugin: PicButlerPlugin,
+	imageBedPath: string,
+	onDone: () => void
+): Promise<void> {
+	const result = await plugin.organizer.clearUnusedFiles(true, imageBedPath);
 	if (!result || result.filesToDelete.length === 0) {
 		return;
 	}
@@ -54,7 +57,7 @@ export async function previewAndClearUnusedFiles(plugin: PicButlerPlugin, onDone
 		"Clear unused files",
 		result.filesToDelete.map((file) => ({ label: file.path, file })),
 		async () => {
-			await plugin.organizer.clearUnusedFiles();
+			await plugin.organizer.clearUnusedFiles(false, imageBedPath);
 			onDone();
 		}
 	).open();

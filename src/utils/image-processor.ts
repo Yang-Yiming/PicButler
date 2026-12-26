@@ -73,6 +73,30 @@ export function generateNewName(
     return name.replace(/[:*?"<>|]/g, "_");
 }
 
+const CODE_SEGMENT_REGEX = /(```[\s\S]*?```|`[^`\n]*`)/g;
+
+function isUrlEncoded(url: string): boolean {
+    if (!url.includes("%")) {
+        return false;
+    }
+    try {
+        return url !== decodeURIComponent(url);
+    } catch {
+        return false;
+    }
+}
+
+function transformOutsideCodeBlocks(content: string, transform: (chunk: string) => string): string {
+    const parts = content.split(CODE_SEGMENT_REGEX);
+    for (let i = 0; i < parts.length; i += 2) {
+        const part = parts[i];
+        if (part !== undefined) {
+            parts[i] = transform(part);
+        }
+    }
+    return parts.join("");
+}
+
 /**
  * Updates the content of a note by replacing links to the old file with links to the new file.
  */
@@ -113,35 +137,35 @@ export function getUpdatedContent(
         return basename === oldName;
     };
 
-    let newContent = content;
+    return transformOutsideCodeBlocks(content, (chunk) => {
+        let updated = chunk;
 
-    // 1. HTML tags (img src, a href, data-src, etc.)
-    newContent = newContent.replace(/((?:src|href|data-src)\s*=\s*)(?:(["'])(.*?)\2|([^"'>\s]+))/gi, (match, p1: string, p2: string | undefined, p3: string | undefined, p4: string | undefined) => {
-        const url = p3 || p4 || "";
-        const quote = p2 || "";
-        if (!shouldReplace(url)) return match;
-        const useEncoded = url.includes("%") || url !== decodeURIComponent(url);
-        const replacementPath = useEncoded ? encodedNewPath : newPath;
-        return `${p1}${quote}${replacementPath}${quote}`;
+        // 1. HTML tags (img src, a href, data-src, etc.)
+        updated = updated.replace(/((?:src|href|data-src)\s*=\s*)(?:(["'])(.*?)\2|([^"'>\s]+))/gi, (match, p1: string, p2: string | undefined, p3: string | undefined, p4: string | undefined) => {
+            const url = p3 || p4 || "";
+            const quote = p2 || "";
+            if (!shouldReplace(url)) return match;
+            const replacementPath = isUrlEncoded(url) ? encodedNewPath : newPath;
+            return `${p1}${quote}${replacementPath}${quote}`;
+        });
+
+        // 2. WikiLinks (preserving optional #subpath and |alias)
+        updated = updated.replace(/(!?\[\[)([^\]|#]+)(#[^\]|]+)?(\|[^\]]*)?(\]\])/g, (match, p1: string, target: string, subpathPart: string | undefined, aliasPart: string | undefined) => {
+            if (!shouldReplace(target)) return match;
+            const alias = aliasPart ? aliasPart.substring(1) : undefined;
+            const link = generateMarkdownLink(newFile, activeNote.path, subpathPart, alias);
+            return (p1.startsWith('!') && !link.startsWith('!') ? '!' : '') + link;
+        });
+
+        // 3. Markdown links
+        updated = updated.replace(/(\]\()([^)]*)(\))/g, (match, p1: string, target: string, p3: string) => {
+            if (!shouldReplace(target)) return match;
+            const replacementPath = isUrlEncoded(target) ? encodedNewPath : newMdPath;
+            return `${p1}${replacementPath}${p3}`;
+        });
+
+        return updated;
     });
-
-    // 2. WikiLinks
-    newContent = newContent.replace(/(!?\[\[)([^\]|#]+)(\|.*?)?(\]\])/g, (match, p1: string, target: string, aliasPart: string | undefined, p4: string) => {
-        if (!shouldReplace(target)) return match;
-        const alias = aliasPart ? aliasPart.substring(1) : undefined;
-        const link = generateMarkdownLink(newFile, activeNote.path, undefined, alias);
-        return (p1.startsWith('!') && !link.startsWith('!') ? '!' : '') + link;
-    });
-
-    // 3. Markdown links
-    newContent = newContent.replace(/(\]\()([^)]*)(\))/g, (match, p1: string, target: string, p3: string) => {
-        if (!shouldReplace(target)) return match;
-        const useEncoded = target.includes("%") || target !== decodeURIComponent(target);
-        const replacementPath = useEncoded ? encodedNewPath : newMdPath;
-        return `${p1}${replacementPath}${p3}`;
-    });
-
-    return newContent;
 }
 
 export interface BatchReplacement {
@@ -195,34 +219,34 @@ export function getBatchUpdatedContent(
         return undefined;
     };
 
-    let newContent = content;
+    return transformOutsideCodeBlocks(content, (chunk) => {
+        let updated = chunk;
 
-    // 1. HTML tags — single pass
-    newContent = newContent.replace(/((?:src|href|data-src)\s*=\s*)(?:(["'])(.*?)\2|([^"'>\s]+))/gi, (match, p1: string, p2: string | undefined, p3: string | undefined, p4: string | undefined) => {
-        const url = p3 || p4 || "";
-        const quote = p2 || "";
-        const entry = findReplacement(url);
-        if (!entry) return match;
-        const useEncoded = url.includes("%") || url !== decodeURIComponent(url);
-        return `${p1}${quote}${useEncoded ? entry.encodedNewPath : entry.newFile.path}${quote}`;
+        // 1. HTML tags — single pass
+        updated = updated.replace(/((?:src|href|data-src)\s*=\s*)(?:(["'])(.*?)\2|([^"'>\s]+))/gi, (match, p1: string, p2: string | undefined, p3: string | undefined, p4: string | undefined) => {
+            const url = p3 || p4 || "";
+            const quote = p2 || "";
+            const entry = findReplacement(url);
+            if (!entry) return match;
+            return `${p1}${quote}${isUrlEncoded(url) ? entry.encodedNewPath : entry.newFile.path}${quote}`;
+        });
+
+        // 2. WikiLinks — single pass (preserving optional #subpath and |alias)
+        updated = updated.replace(/(!?\[\[)([^\]|#]+)(#[^\]|]+)?(\|[^\]]*)?(\]\])/g, (match, p1: string, target: string, subpathPart: string | undefined, aliasPart: string | undefined) => {
+            const entry = findReplacement(target);
+            if (!entry) return match;
+            const alias = aliasPart ? aliasPart.substring(1) : undefined;
+            const link = generateMarkdownLink(entry.newFile, activeNote.path, subpathPart, alias);
+            return (p1.startsWith('!') && !link.startsWith('!') ? '!' : '') + link;
+        });
+
+        // 3. Markdown links — single pass
+        updated = updated.replace(/(\]\()([^)]*)(\))/g, (match, p1: string, target: string, p3: string) => {
+            const entry = findReplacement(target);
+            if (!entry) return match;
+            return `${p1}${isUrlEncoded(target) ? entry.encodedNewPath : entry.newMdPath}${p3}`;
+        });
+
+        return updated;
     });
-
-    // 2. WikiLinks — single pass
-    newContent = newContent.replace(/(!?\[\[)([^\]|#]+)(\|.*?)?(\]\])/g, (match, p1: string, target: string, aliasPart: string | undefined, p4: string) => {
-        const entry = findReplacement(target);
-        if (!entry) return match;
-        const alias = aliasPart ? aliasPart.substring(1) : undefined;
-        const link = generateMarkdownLink(entry.newFile, activeNote.path, undefined, alias);
-        return (p1.startsWith('!') && !link.startsWith('!') ? '!' : '') + link;
-    });
-
-    // 3. Markdown links — single pass
-    newContent = newContent.replace(/(\]\()([^)]*)(\))/g, (match, p1: string, target: string, p3: string) => {
-        const entry = findReplacement(target);
-        if (!entry) return match;
-        const useEncoded = target.includes("%") || target !== decodeURIComponent(target);
-        return `${p1}${useEncoded ? entry.encodedNewPath : entry.newMdPath}${p3}`;
-    });
-
-    return newContent;
 }

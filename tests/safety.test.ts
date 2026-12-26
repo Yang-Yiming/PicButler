@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { validateImageBedPath, validateNamingRule } from '../src/utils/validation';
+import { matchesPattern } from '../src/utils/path-matcher';
 
 // Default values from settings (avoiding import to prevent Obsidian dependency issues in tests)
 const DEFAULT_IMAGE_BED_PATH = 'PicButler';
@@ -31,6 +32,7 @@ describe('Safety - Path Validation', () => {
             expect(validateImageBedPath('PicButler')).toBe('PicButler');
             expect(validateImageBedPath('attachments/images')).toBe('attachments/images');
             expect(validateImageBedPath('my-folder')).toBe('my-folder');
+            expect(validateImageBedPath('notes..backup/assets')).toBe('notes..backup/assets');
         });
 
         it('should trim whitespace', () => {
@@ -67,6 +69,21 @@ describe('Safety - Path Validation', () => {
         it('should return default for empty string', () => {
             expect(validateNamingRule('')).toBe(DEFAULT_NAMING_RULE);
             expect(validateNamingRule('   ')).toBe(DEFAULT_NAMING_RULE);
+        });
+    });
+
+    describe('matchesPattern', () => {
+        it('should escape regex special characters in glob patterns', () => {
+            expect(matchesPattern('Notes (2026)/a.png', 'Notes (2026)/**')).toBe(true);
+            expect(matchesPattern('v1.0/a.png', 'v1.0/**')).toBe(true);
+            expect(matchesPattern('v1X0/a.png', 'v1.0/**')).toBe(false);
+            expect(matchesPattern('[Inbox]/a.png', '[Inbox]/**')).toBe(true);
+            expect(matchesPattern('dir+1/$foo/a.png', 'dir+1/$foo/*')).toBe(true);
+        });
+
+        it('should not throw on unbalanced brackets or parentheses', () => {
+            expect(() => matchesPattern('[unclosed/a.png', '[unclosed/**')).not.toThrow();
+            expect(matchesPattern('[unclosed/a.png', '[unclosed/**')).toBe(true);
         });
     });
 });

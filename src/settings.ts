@@ -20,7 +20,6 @@ export interface PicButlerSettings {
 	browserPrefs: BrowserPrefs;
 	logLevel: LogLevel;
 	safetyBufferMinutes: number;
-	useSystemTrash: boolean;
 	excludePatterns: string[];
 	routeRulesText: string;
 	subImageBeds: SubImageBedSettings[];
@@ -36,7 +35,6 @@ export const DEFAULT_SETTINGS: PicButlerSettings = {
 	browserPrefs: { ...DEFAULT_BROWSER_PREFS, collapsedSections: [] },
 	logLevel: LogLevel.WARN,
 	safetyBufferMinutes: 1,
-	useSystemTrash: false,
 	excludePatterns: [],
 	routeRulesText: "",
 	subImageBeds: [],
@@ -209,16 +207,6 @@ export class PicButlerSettingTab extends PluginSettingTab {
 							new Notice("Safety buffer must be between 0 and 60 minutes.");
 						}
 					})
-			);
-
-		new Setting(containerEl)
-			.setName("Use system trash")
-			.setDesc("When enabled, deleted files go to the system trash. When disabled, files go to Obsidian's .trash folder.")
-			.addToggle((toggle) =>
-				toggle.setValue(this.plugin.settings.useSystemTrash).onChange(async (value) => {
-					this.plugin.settings.useSystemTrash = value;
-					await this.plugin.saveSettings();
-				})
 			);
 
 		new Setting(containerEl).setName("Display").setHeading();

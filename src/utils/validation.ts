@@ -7,6 +7,10 @@ import { Logger } from "./logger";
 const DEFAULT_IMAGE_BED_PATH = "PicButler";
 const DEFAULT_NAMING_RULE = "{{date}}_{{originalname}}";
 
+function hasPathTraversal(value: string): boolean {
+	return value.split(/[/\\]/).some((segment) => segment === "..");
+}
+
 /**
  * Validates and sanitizes the image bed path to prevent path traversal attacks.
  * Returns the sanitized path or the default if invalid.
@@ -16,19 +20,21 @@ export function validateImageBedPath(path: string): string {
 		return DEFAULT_IMAGE_BED_PATH;
 	}
 
+	const trimmed = path.trim();
+
 	// Prevent path traversal
-	if (path.includes("..")) {
+	if (hasPathTraversal(trimmed)) {
 		Logger.warn("Invalid image bed path (contains '..'). Using default.");
 		return DEFAULT_IMAGE_BED_PATH;
 	}
 
 	// Prevent absolute paths (Unix and Windows)
-	if (path.startsWith("/") || /^[a-zA-Z]:/.test(path)) {
+	if (trimmed.startsWith("/") || /^[a-zA-Z]:/.test(trimmed)) {
 		Logger.warn("Invalid image bed path (absolute path). Using default.");
 		return DEFAULT_IMAGE_BED_PATH;
 	}
 
-	return path.trim();
+	return trimmed;
 }
 
 /**
@@ -40,11 +46,13 @@ export function validateNamingRule(rule: string): string {
 		return DEFAULT_NAMING_RULE;
 	}
 
+	const trimmed = rule.trim();
+
 	// Prevent path traversal
-	if (rule.includes("..")) {
+	if (hasPathTraversal(trimmed)) {
 		Logger.warn("Invalid naming rule (contains '..'). Using default.");
 		return DEFAULT_NAMING_RULE;
 	}
 
-	return rule.trim();
+	return trimmed;
 }

@@ -11,17 +11,24 @@ export function matchesPattern(filePath: string, pattern: string): boolean {
 	const normalizedPath = filePath.replace(/\\/g, "/");
 	const normalizedPattern = pattern.replace(/\\/g, "/");
 
+	// Escape regex special characters except glob wildcards (* and ?)
+	const escapedPattern = normalizedPattern.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+
 	// Convert glob pattern to regex
 	// ** matches any number of directories
 	// * matches anything except /
-	const regexPattern = normalizedPattern
+	const regexPattern = escapedPattern
 		.replace(/\*\*/g, "___DOUBLE_STAR___")
 		.replace(/\*/g, "[^/]*")
 		.replace(/___DOUBLE_STAR___/g, ".*")
 		.replace(/\?/g, "[^/]");
 
-	const regex = new RegExp(`^${regexPattern}$`);
-	return regex.test(normalizedPath);
+	try {
+		const regex = new RegExp(`^${regexPattern}$`);
+		return regex.test(normalizedPath);
+	} catch {
+		return false;
+	}
 }
 
 /**
