@@ -2,7 +2,6 @@ import { AbstractInputSuggest, App, TFolder } from "obsidian";
 
 export class FolderSuggest extends AbstractInputSuggest<TFolder> {
     inputEl: HTMLInputElement;
-    private cachedFolders: TFolder[] | null = null;
 
     constructor(app: App, inputEl: HTMLInputElement) {
         super(app, inputEl);
@@ -10,12 +9,9 @@ export class FolderSuggest extends AbstractInputSuggest<TFolder> {
     }
 
     private getFolders(): TFolder[] {
-        if (!this.cachedFolders) {
-            this.cachedFolders = this.app.vault.getAllLoadedFiles().filter(
-                (file): file is TFolder => file instanceof TFolder
-            );
-        }
-        return this.cachedFolders;
+        return this.app.vault.getAllLoadedFiles().filter(
+            (file): file is TFolder => file instanceof TFolder
+        );
     }
 
     getSuggestions(query: string): TFolder[] {

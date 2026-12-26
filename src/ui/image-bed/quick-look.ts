@@ -82,6 +82,13 @@ export class QuickLookModal extends Modal {
 			event.stopPropagation();
 			onClick();
 		});
+		button.addEventListener("keydown", (event) => {
+			if (event.key === "Enter" || event.key === " ") {
+				event.preventDefault();
+				event.stopPropagation();
+				onClick();
+			}
+		});
 		return button;
 	}
 

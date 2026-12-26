@@ -62,4 +62,10 @@ export function renderSelectionBar(
 	});
 	setIcon(close, "x");
 	close.addEventListener("click", h.clear);
+	close.addEventListener("keydown", (event) => {
+		if (event.key === "Enter" || event.key === " ") {
+			event.preventDefault();
+			h.clear();
+		}
+	});
 }

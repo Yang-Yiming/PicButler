@@ -2,7 +2,7 @@
 	"id": "picbutler",
 	"name": "PicButler",
 	"version": "1.0.0",
-	"minAppVersion": "0.15.0",
+	"minAppVersion": "1.5.0",
 	"description": "A local media management plugin for Obsidian.",
 	"author": "yangym",
 	"authorUrl": "",
