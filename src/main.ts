@@ -127,9 +127,17 @@ export default class PicButlerPlugin extends Plugin {
 					this.app,
 					"Clear unused files",
 					result.filesToDelete.map((file) => ({ label: file.path, file })),
-					async () => {
-						await this.organizer.clearUnusedFiles();
-					}
+					async (selectedFiles) => {
+						if (selectedFiles.length === result.filesToDelete.length) {
+							await this.organizer.clearUnusedFiles();
+						} else {
+							for (const file of selectedFiles) {
+								await this.app.fileManager.trashFile(file);
+							}
+							new Notice(`Deleted ${selectedFiles.length} unused file(s).`);
+						}
+					},
+					{ selectable: true, confirmText: "Delete", isDanger: true }
 				).open();
 			},
 		});
@@ -147,9 +155,17 @@ export default class PicButlerPlugin extends Plugin {
 					this.app,
 					"Preview unused files",
 					result.filesToDelete.map((file) => ({ label: file.path, file })),
-					async () => {
-						await this.organizer.clearUnusedFiles();
-					}
+					async (selectedFiles) => {
+						if (selectedFiles.length === result.filesToDelete.length) {
+							await this.organizer.clearUnusedFiles();
+						} else {
+							for (const file of selectedFiles) {
+								await this.app.fileManager.trashFile(file);
+							}
+							new Notice(`Deleted ${selectedFiles.length} unused file(s).`);
+						}
+					},
+					{ selectable: true, confirmText: "Delete", isDanger: true }
 				).open();
 			},
 		});

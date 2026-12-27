@@ -38,7 +38,12 @@ export function confirmTrashFiles(plugin: PicButlerPlugin, files: TFile[]): Prom
 				new Notice(files.length === 1 ? `Deleted ${files[0]?.name ?? "file"}.` : `Deleted ${files.length} files.`);
 				resolve(true);
 			},
-			() => resolve(false)
+			() => resolve(false),
+			{
+				title: files.length === 1 ? "Delete file" : "Delete files",
+				confirmText: "Delete",
+				isDanger: true,
+			}
 		).open();
 	});
 }
@@ -56,9 +61,21 @@ export async function previewAndClearUnusedFiles(
 		plugin.app,
 		"Clear unused files",
 		result.filesToDelete.map((file) => ({ label: file.path, file })),
-		async () => {
-			await plugin.organizer.clearUnusedFiles(false, imageBedPath);
+		async (selectedFiles) => {
+			if (selectedFiles.length === result.filesToDelete.length) {
+				await plugin.organizer.clearUnusedFiles(false, imageBedPath);
+			} else {
+				for (const file of selectedFiles) {
+					await plugin.app.fileManager.trashFile(file);
+				}
+				new Notice(`Deleted ${selectedFiles.length} unused file(s).`);
+			}
 			onDone();
+		},
+		{
+			selectable: true,
+			confirmText: "Delete",
+			isDanger: true,
 		}
 	).open();
 }

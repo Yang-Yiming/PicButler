@@ -1,6 +1,7 @@
-import { debounce, ItemView, TAbstractFile, TFile, TFolder, WorkspaceLeaf } from "obsidian";
+import { debounce, ItemView, Notice, TAbstractFile, TFile, TFolder, WorkspaceLeaf } from "obsidian";
 import type PicButlerPlugin from "../../main";
 import { VIEW_TYPE_IMAGE_BED } from "../../main";
+import { ensureFolderExists } from "../../utils/file-utils";
 import {
 	confirmTrashFiles,
 	copyMarkdownLinks,
@@ -23,7 +24,7 @@ import {
 	sortFiles,
 	sortStacks,
 } from "./media";
-import { showFileMenu, showImageBedMenu, showMoreMenu, showStackMenu } from "./menus";
+import { showFileMenu, showImageBedMenu, showMoreMenu, showSortMenu, showStackMenu } from "./menus";
 import {
 	renderDetailPage,
 	renderEmpty,
@@ -134,6 +135,8 @@ export class ImageBedView extends ItemView {
 				}
 			},
 			onMoreMenu: (anchor) => this.openMoreMenu(anchor),
+			onSortMenu: (anchor) =>
+				showSortMenu(anchor, this.prefs.sortBy, (sortBy) => this.updatePrefs({ sortBy }, true)),
 		});
 		this.pageEl = root.createDiv({ cls: "picbutler-page" });
 		this.selectionHost = root.createDiv({ cls: "picbutler-selection-host" });
@@ -222,7 +225,22 @@ export class ImageBedView extends ItemView {
 		const folder = this.app.vault.getAbstractFileByPath(bed.path);
 		if (!(folder instanceof TFolder)) {
 			this.statsText = "Folder not found";
-			renderEmpty(page, `The folder “${bed.path}” does not exist yet.`, "folder-x");
+			renderEmpty(page, `The folder “${bed.path}” does not exist yet.`, "folder-x", [
+				{
+					label: "Create folder",
+					primary: true,
+					onClick: () => {
+						void ensureFolderExists(this.app.vault, bed.path).then(() => {
+							new Notice(`Created folder “${bed.path}”.`);
+							this.refresh();
+						});
+					},
+				},
+				{
+					label: "Open settings",
+					onClick: () => this.openPluginSettings(),
+				},
+			]);
 			return;
 		}
 
@@ -526,6 +544,7 @@ export class ImageBedView extends ItemView {
 			imageBedPath: resolveImageBed(this.plugin.settings, this.bedId).path,
 			query: this.query,
 			viewMode: this.prefs.viewMode,
+			sortBy: this.prefs.sortBy,
 			selecting: active,
 			stats: this.statsText,
 		});
@@ -822,12 +841,27 @@ export class ImageBedView extends ItemView {
 		}
 	}
 
+	private openPluginSettings(): void {
+		const appWithSettings = this.app as {
+			setting?: { open?: () => void; openTabById?: (id: string) => void };
+		};
+		appWithSettings.setting?.open?.();
+		appWithSettings.setting?.openTabById?.(this.plugin.manifest.id);
+	}
+
 	private handleKeydown(event: KeyboardEvent): void {
 		const target = event.target instanceof HTMLElement ? event.target : null;
 		if (!target || target.matches("input, textarea, select") || event.defaultPrevented) {
 			return;
 		}
 		const mod = event.metaKey || event.ctrlKey;
+
+		if (event.key === "/" || (mod && event.key.toLowerCase() === "f")) {
+			event.preventDefault();
+			event.stopPropagation();
+			this.header?.focusSearch();
+			return;
+		}
 
 		if (event.key === "Escape") {
 			if (this.selectionActive) {
