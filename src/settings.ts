@@ -1,13 +1,12 @@
-import { App, Notice, PluginSettingTab, setIcon, Setting } from "obsidian";
+import { App, PluginSettingTab, setIcon, Setting } from "obsidian";
 import PicButlerPlugin from "./main";
 import { FolderSuggest } from "./ui/folder-suggest";
+import { renderRouteTester, RouteTesterController } from "./ui/settings-route-tester";
+import { renderSubImageBedsSection } from "./ui/settings-sub-imagebeds";
 import { LogLevel } from "./utils/logger";
-import {
-	createSubImageBed,
-	SubImageBedMatcherType,
-	SubImageBedMediaScopeType,
-	SubImageBedSettings,
-} from "./utils/sub-imagebeds";
+import { parseRouteRules } from "./utils/routing";
+import { parseAllowedExtensions, previewNamingRule } from "./utils/settings-helpers";
+import { SubImageBedSettings } from "./utils/sub-imagebeds";
 import { validateImageBedPath, validateNamingRule } from "./utils/validation";
 import { BrowserPrefs, DEFAULT_BROWSER_PREFS } from "./ui/image-bed/prefs";
 
@@ -41,17 +40,21 @@ export const DEFAULT_SETTINGS: PicButlerSettings = {
 	selectedImageBedId: null,
 };
 
-const SUB_IMAGE_BED_MATCHER_LABELS: Record<SubImageBedMatcherType, string> = {
-	note: "Note path",
-	path: "File path",
-	name: "File name",
-};
+function createInlineError(setting: Setting): HTMLElement {
+	return setting.descEl.createDiv({ cls: "picbutler-field-error is-hidden" });
+}
 
-const SUB_IMAGE_BED_MEDIA_SCOPE_LABELS: Record<SubImageBedMediaScopeType, string> = {
-	images: "Images only",
-	"all-supported": "All supported media",
-	custom: "Specific extensions",
-};
+function setInlineError(errorEl: HTMLElement, inputEl: HTMLElement, message: string | null): void {
+	if (message) {
+		errorEl.setText(message);
+		errorEl.removeClass("is-hidden");
+		inputEl.addClass("is-invalid");
+	} else {
+		errorEl.setText("");
+		errorEl.addClass("is-hidden");
+		inputEl.removeClass("is-invalid");
+	}
+}
 
 export class PicButlerSettingTab extends PluginSettingTab {
 	plugin: PicButlerPlugin;
@@ -63,58 +66,136 @@ export class PicButlerSettingTab extends PluginSettingTab {
 
 	display(): void {
 		const { containerEl } = this;
-		// Prevent auto-focus of select elements when rebuilding the DOM
 		const activeEl = document.activeElement;
 		if (activeEl instanceof HTMLElement && containerEl.contains(activeEl)) {
 			activeEl.blur();
 		}
 		containerEl.empty();
 
-		new Setting(containerEl).setName("Organization").setHeading();
+		let routeTester: RouteTesterController | null = null;
+		const notifyRoutingChanged = (): void => {
+			routeTester?.refresh();
+		};
 
-		new Setting(containerEl)
+		// 1. Storage & naming
+		new Setting(containerEl).setName("Storage & naming").setHeading();
+
+		let namingPreviewCode: HTMLElement | null = null;
+		const updateNamingPreview = (draftRule?: string, draftBedPath?: string): void => {
+			if (!namingPreviewCode) {
+				return;
+			}
+			const preview = previewNamingRule(
+				draftRule ?? this.plugin.settings.namingRule,
+				draftBedPath ?? this.plugin.settings.imageBedPath
+			);
+			namingPreviewCode.setText(preview);
+		};
+
+		const imageBedSetting = new Setting(containerEl)
 			.setName("Image bed path")
-			.setDesc("Choose the main folder where media files are stored. Files that do not match a sub-imagebed route here.")
-			.addText((text) => {
-				new FolderSuggest(this.app, text.inputEl);
-				text
-					.setPlaceholder("For example: picbutler")
-					.setValue(this.plugin.settings.imageBedPath)
-					.onChange(async (value) => {
-						const validated = validateImageBedPath(value);
-						if (validated !== value) {
-							new Notice(`Image bed path cannot contain '..' or be absolute. Reset to '${validated}'.`);
-							text.setValue(validated);
-						}
-						this.plugin.settings.imageBedPath = validated;
-						await this.plugin.saveSettings();
-					});
+			.setDesc("Main folder where media files are stored. Files that do not match a sub-imagebed route here.");
+		const imageBedError = createInlineError(imageBedSetting);
+		imageBedSetting.addText((text) => {
+			new FolderSuggest(this.app, text.inputEl);
+			text.setPlaceholder("For example: picbutler").setValue(this.plugin.settings.imageBedPath);
+
+			text.inputEl.addEventListener("input", () => {
+				setInlineError(imageBedError, text.inputEl, null);
+				updateNamingPreview(undefined, text.inputEl.value);
 			});
 
-		new Setting(containerEl)
-			.setName("Naming rule")
-			.setDesc("Rename files with / for subfolders. Available placeholders: {{date}}, {{time}}, {{originalname}}, {{notename}}, {{rand}}.")
-			.addText((text) =>
-				text
-					.setPlaceholder("{{date}}_{{originalname}}")
-					.setValue(this.plugin.settings.namingRule)
-					.onChange(async (value) => {
-						const validated = validateNamingRule(value);
-						if (validated !== value) {
-							new Notice(`Naming rule cannot contain '..'. Reset to '${validated}'.`);
-							text.setValue(validated);
-						}
-						this.plugin.settings.namingRule = validated;
-						await this.plugin.saveSettings();
-					})
-				);
+			const commit = async (): Promise<void> => {
+				const raw = text.inputEl.value.trim();
+				const validated = validateImageBedPath(raw);
+				if (raw !== validated) {
+					setInlineError(
+						imageBedError,
+						text.inputEl,
+						`Path cannot be empty, absolute, or contain '..'. Reset to "${validated}".`
+					);
+					text.setValue(validated);
+				} else {
+					setInlineError(imageBedError, text.inputEl, null);
+				}
+				this.plugin.settings.imageBedPath = validated;
+				updateNamingPreview();
+				await this.plugin.saveSettings();
+				notifyRoutingChanged();
+			};
 
-		new Setting(containerEl).setName("Automation").setHeading();
+			text.inputEl.addEventListener("blur", () => void commit());
+			text.inputEl.addEventListener("keydown", (event) => {
+				if (event.key === "Enter") {
+					event.preventDefault();
+					void commit();
+				}
+			});
+		});
+
+		const namingSetting = new Setting(containerEl)
+			.setName("Naming rule")
+			.setDesc("Rename files with / for subfolders. Placeholders: {{date}}, {{time}}, {{originalname}}, {{notename}}, {{rand}}.");
+		const previewLine = namingSetting.descEl.createDiv({ cls: "picbutler-naming-preview" });
+		previewLine.createSpan({ text: "Preview: ", cls: "picbutler-naming-preview-label" });
+		namingPreviewCode = previewLine.createEl("code", { cls: "picbutler-naming-preview-code" });
+		const namingError = createInlineError(namingSetting);
+
+		namingSetting.addText((text) => {
+			text.setPlaceholder("{{date}}_{{originalname}}").setValue(this.plugin.settings.namingRule);
+
+			text.inputEl.addEventListener("input", () => {
+				setInlineError(namingError, text.inputEl, null);
+				updateNamingPreview(text.inputEl.value);
+			});
+
+			const commit = async (): Promise<void> => {
+				const raw = text.inputEl.value.trim();
+				const validated = validateNamingRule(raw);
+				if (raw !== validated) {
+					setInlineError(
+						namingError,
+						text.inputEl,
+						`Naming rule cannot be empty or contain '..'. Reset to "${validated}".`
+					);
+					text.setValue(validated);
+				} else {
+					setInlineError(namingError, text.inputEl, null);
+				}
+				this.plugin.settings.namingRule = validated;
+				updateNamingPreview();
+				await this.plugin.saveSettings();
+			};
+
+			text.inputEl.addEventListener("blur", () => void commit());
+			text.inputEl.addEventListener("keydown", (event) => {
+				if (event.key === "Enter") {
+					event.preventDefault();
+					void commit();
+				}
+			});
+		});
+		updateNamingPreview();
+
+		// 2. Routing & sub-imagebeds
+		new Setting(containerEl).setName("Routing & sub-imagebeds").setHeading();
+
+		renderSubImageBedsSection(containerEl, {
+			app: this.app,
+			plugin: this.plugin,
+			onSettingsMutated: notifyRoutingChanged,
+		});
+
+		this.renderAdvancedRoutingSection(containerEl, notifyRoutingChanged);
+		routeTester = renderRouteTester(containerEl, this.plugin);
+
+		// 3. Automation & media
+		new Setting(containerEl).setName("Automation & media").setHeading();
 
 		new Setting(containerEl)
 			.setName("Move pasted images automatically")
 			.setDesc(
-				"Only move files that are created right after you paste into the active note. Existing project attachments stay in place unless you run a command."
+				"Automatically move files pasted into the active note. To move existing linked attachments, run the 'organize all attachments in current note' command."
 			)
 			.addToggle((toggle) =>
 				toggle.setValue(this.plugin.settings.autoProcessPasted).onChange(async (value) => {
@@ -123,97 +204,116 @@ export class PicButlerSettingTab extends PluginSettingTab {
 				})
 			);
 
-		new Setting(containerEl)
-			.setName("Organize existing attachments manually")
-			.setDesc(
-				"Run the 'organize all attachments in current note' command from the command palette to move attachments that are already linked in a note."
-			);
-
-		new Setting(containerEl).setName("Media").setHeading();
-
-		new Setting(containerEl)
+		const extSetting = new Setting(containerEl)
 			.setName("Allowed extensions")
-			.setDesc("Use a comma-separated list of file extensions to handle. Letters and numbers only, without dots.")
-			.addText((text) =>
-				text
-					.setValue(this.plugin.settings.allowedExtensions.join(","))
-					.onChange(async (value) => {
-						const extensions = value
-							.split(",")
-							.map((segment) => segment.trim().replace(/^\./, "").toLowerCase())
-							.filter((segment) => /^[a-zA-Z0-9]{1,10}$/.test(segment));
-						if (extensions.length === 0) {
-							new Notice("No valid extensions found. Keeping the current settings.");
-							return;
-						}
-						this.plugin.settings.allowedExtensions = extensions;
-						await this.plugin.saveSettings();
-					})
-			);
+			.setDesc("Comma-separated file extensions to manage. Letters and numbers only, without dots.");
+		const extError = createInlineError(extSetting);
+		extSetting.addText((text) => {
+			text.setValue(this.plugin.settings.allowedExtensions.join(", "));
+
+			text.inputEl.addEventListener("input", () => {
+				setInlineError(extError, text.inputEl, null);
+			});
+
+			const commit = async (): Promise<void> => {
+				const parsed = parseAllowedExtensions(text.inputEl.value);
+				if (parsed.extensions.length === 0) {
+					setInlineError(
+						extError,
+						text.inputEl,
+						"Enter at least one valid extension (letters and numbers only). Keeping previous value."
+					);
+					text.setValue(this.plugin.settings.allowedExtensions.join(", "));
+					return;
+				}
+				if (parsed.invalid.length > 0) {
+					setInlineError(extError, text.inputEl, `Ignored invalid extensions: ${parsed.invalid.join(", ")}.`);
+				} else {
+					setInlineError(extError, text.inputEl, null);
+				}
+				this.plugin.settings.allowedExtensions = parsed.extensions;
+				text.setValue(parsed.extensions.join(", "));
+				await this.plugin.saveSettings();
+				notifyRoutingChanged();
+			};
+
+			text.inputEl.addEventListener("blur", () => void commit());
+			text.inputEl.addEventListener("keydown", (event) => {
+				if (event.key === "Enter") {
+					event.preventDefault();
+					void commit();
+				}
+			});
+		});
 
 		new Setting(containerEl)
 			.setName("Protected file patterns")
-			.setDesc("Use comma-separated glob patterns for files that picbutler should never move, reorganize, or delete.")
-			.addText((text) =>
+			.setDesc("Comma-separated glob patterns for files that should never be moved, reorganized, or deleted.")
+			.addText((text) => {
 				text
 					.setPlaceholder("For example: archive/**, templates/**")
-					.setValue(this.plugin.settings.excludePatterns.join(", "))
-					.onChange(async (value) => {
-						this.plugin.settings.excludePatterns = value
-							.split(",")
-							.map((segment) => segment.trim())
-							.filter((segment) => segment.length > 0);
-						await this.plugin.saveSettings();
-					})
-			);
+					.setValue(this.plugin.settings.excludePatterns.join(", "));
+				const commit = async (): Promise<void> => {
+					this.plugin.settings.excludePatterns = text.inputEl.value
+						.split(",")
+						.map((segment) => segment.trim())
+						.filter((segment) => segment.length > 0);
+					await this.plugin.saveSettings();
+					notifyRoutingChanged();
+				};
+				text.inputEl.addEventListener("blur", () => void commit());
+				text.inputEl.addEventListener("keydown", (event) => {
+					if (event.key === "Enter") {
+						event.preventDefault();
+						void commit();
+					}
+				});
+			});
 
-		this.renderSubImageBedsSection(containerEl);
+		// 4. Safety & display
+		new Setting(containerEl).setName("Safety & display").setHeading();
 
-		new Setting(containerEl)
-			.setName("Advanced routing rules")
-			.setDesc(
-				[
-					"Optional. Use one rule per line for cases not covered by sub-imagebeds. Supported matchers: note:<glob>, path:<glob>, name:<regex>.",
-					"Targets can be an image bed path or 'ignore'. Example: note:Papers/** -> Papers/_assets",
-				].join(" ")
-			)
-			.addTextArea((text) =>
-				text
-					.setPlaceholder(
-						["note:Papers/** -> Papers/_assets", "name:^paper-.* -> Papers/_assets", "path:Templates/** -> ignore"].join("\n")
-					)
-					.setValue(this.plugin.settings.routeRulesText)
-					.onChange(async (value) => {
-						this.plugin.settings.routeRulesText = value;
-						await this.plugin.saveSettings();
-					})
-			);
-
-		new Setting(containerEl).setName("Safety").setHeading();
-
-		new Setting(containerEl)
+		const bufferSetting = new Setting(containerEl)
 			.setName("Safety buffer")
-			.setDesc("Wait this many minutes before deleting recently modified files to reduce accidental deletion during active editing.")
-			.addText((text) =>
-				text
-					.setPlaceholder("1")
-					.setValue(String(this.plugin.settings.safetyBufferMinutes))
-					.onChange(async (value) => {
-						const minutes = Number.parseInt(value, 10);
-						if (!Number.isNaN(minutes) && minutes >= 0 && minutes <= 60) {
-							this.plugin.settings.safetyBufferMinutes = minutes;
-							await this.plugin.saveSettings();
-						} else {
-							new Notice("Safety buffer must be between 0 and 60 minutes.");
-						}
-					})
-			);
+			.setDesc("Wait this many minutes before deleting recently modified files (0–60) to prevent accidental deletion during active editing.");
+		const bufferError = createInlineError(bufferSetting);
+		bufferSetting.addText((text) => {
+			text.setPlaceholder("1").setValue(String(this.plugin.settings.safetyBufferMinutes));
 
-		new Setting(containerEl).setName("Display").setHeading();
+			text.inputEl.addEventListener("input", () => {
+				setInlineError(bufferError, text.inputEl, null);
+			});
+
+			const commit = async (): Promise<void> => {
+				const raw = text.inputEl.value.trim();
+				const minutes = Number.parseInt(raw, 10);
+				if (/^\d+$/.test(raw) && !Number.isNaN(minutes) && minutes >= 0 && minutes <= 60) {
+					setInlineError(bufferError, text.inputEl, null);
+					this.plugin.settings.safetyBufferMinutes = minutes;
+					text.setValue(String(minutes));
+					await this.plugin.saveSettings();
+				} else {
+					setInlineError(
+						bufferError,
+						text.inputEl,
+						`Safety buffer must be a whole number between 0 and 60. Reset to ${this.plugin.settings.safetyBufferMinutes}.`
+					);
+					text.setValue(String(this.plugin.settings.safetyBufferMinutes));
+				}
+			};
+
+			text.inputEl.addEventListener("blur", () => void commit());
+			text.inputEl.addEventListener("keydown", (event) => {
+				if (event.key === "Enter") {
+					event.preventDefault();
+					void commit();
+				}
+			});
+		});
 
 		new Setting(containerEl)
 			.setName("Enable GUI")
-			.setDesc("Show the image bed view in the left sidebar.")
+			.setDesc("Show the image bed view in the sidebar.")
 			.addToggle((toggle) =>
 				toggle.setValue(this.plugin.settings.enableGui).onChange(async (value) => {
 					this.plugin.settings.enableGui = value;
@@ -238,352 +338,69 @@ export class PicButlerSettingTab extends PluginSettingTab {
 					})
 			);
 
-		// Prevent auto-focus that triggers suggestion popups or dropdowns on initial open
+		// Prevent auto-focus that triggers suggestion popups on initial open
 		setTimeout(() => {
-			const activeEl = document.activeElement;
-			if (activeEl instanceof HTMLElement && containerEl.contains(activeEl)) {
-				activeEl.blur();
+			const focused = document.activeElement;
+			if (focused instanceof HTMLElement && containerEl.contains(focused)) {
+				focused.blur();
 			}
 		}, 0);
 	}
 
-	private renderSubImageBedsSection(containerEl: HTMLElement): void {
-		const section = containerEl.createDiv({ cls: "picbutler-settings-section picbutler-sub-imagebeds-section" });
-		const header = section.createDiv({ cls: "picbutler-settings-section-header" });
-		const titleGroup = header.createDiv({ cls: "picbutler-settings-section-title" });
-		const titleRow = titleGroup.createEl("div", { cls: "picbutler-settings-section-title-text" });
-		const titleIcon = titleRow.createSpan({ cls: "picbutler-settings-section-icon" });
-		setIcon(titleIcon, "layers");
-		titleRow.appendText(" Sub-imagebeds");
-		titleGroup.createEl("p", {
-			text: "Create extra destinations, then define which notes or files route into each one.",
-		});
-
-		const addButton = header.createEl("button", {
-			text: "+ add sub-imagebed",
-			cls: "mod-cta picbutler-sub-imagebed-add",
-		});
-		addButton.addEventListener("click", () => {
-			this.plugin.settings.subImageBeds.push(createSubImageBed());
-			void this.plugin.saveSettings().then(() => this.display());
-		});
-
-		if (this.plugin.settings.subImageBeds.length === 0) {
-			const emptyState = section.createDiv({ cls: "picbutler-sub-imagebed-empty" });
-			emptyState.createEl("strong", { text: "No sub-imagebeds yet" });
-			emptyState.createEl("span", {
-				text: "Files that do not match a sub-imagebed continue to use the main image bed.",
-			});
-			return;
+	private renderAdvancedRoutingSection(
+		containerEl: HTMLElement,
+		onRoutingChanged: () => void
+	): void {
+		const details = containerEl.createEl("details", { cls: "picbutler-settings-details" });
+		if (this.plugin.settings.routeRulesText.trim().length > 0) {
+			details.open = true;
 		}
+		const summary = details.createEl("summary", { cls: "picbutler-settings-details-summary" });
+		const icon = summary.createSpan({ cls: "picbutler-settings-details-icon" });
+		setIcon(icon, "code");
+		summary.createSpan({ text: "Advanced routing rules" });
 
-		const list = section.createDiv({ cls: "picbutler-sub-imagebed-list" });
-		for (const subImageBed of this.plugin.settings.subImageBeds) {
-			this.renderSubImageBedSettings(list, subImageBed);
-		}
-	}
-
-	private renderSubImageBedSettings(containerEl: HTMLElement, subImageBed: SubImageBedSettings): void {
-		const section = containerEl.createDiv({ cls: "picbutler-sub-imagebed-card" });
-		if (!subImageBed.enabled) {
-			section.addClass("is-disabled");
-		}
-		const summary = this.getSubImageBedSummary(subImageBed);
-		const ruleCount = this.getActiveCollectionRuleCount(subImageBed);
-
-		const headerSetting = new Setting(section)
-			.setName(subImageBed.name || "Sub-imagebed")
-			.setDesc(summary)
-			.addToggle((toggle) =>
-				toggle.setValue(subImageBed.enabled).onChange(async (value) => {
-					subImageBed.enabled = value;
-					await this.plugin.saveSettings();
-					this.display();
-				})
-			)
-			.addButton((button) =>
-				button
-					.setButtonText("Remove")
-					.setWarning()
-					.onClick(async () => {
-						this.plugin.settings.subImageBeds = this.plugin.settings.subImageBeds.filter((item) => item.id !== subImageBed.id);
-						await this.plugin.saveSettings();
-						this.display();
-					})
-			);
-		headerSetting.settingEl.addClass("picbutler-sub-imagebed-card-header");
-		headerSetting.settingEl.addClass("picbutler-sub-imagebed-card-header-clickable");
-		headerSetting.settingEl.setAttribute("aria-expanded", String(!subImageBed.collapsed));
-		headerSetting.nameEl.addClass("picbutler-sub-imagebed-title");
-		const chevron = headerSetting.nameEl.createSpan({
-			cls: `picbutler-sub-imagebed-chevron${subImageBed.collapsed ? " is-collapsed" : ""}`,
+		const body = details.createDiv({ cls: "picbutler-advanced-routing-body" });
+		body.createEl("p", {
+			cls: "picbutler-route-tester-desc",
+			text: "Optional. One rule per line, evaluated after sub-imagebeds. Supported matchers: note:<glob>, path:<glob>, name:<regex>. Targets can be a folder path or 'ignore'.",
 		});
-		setIcon(chevron, "chevron-down");
-		headerSetting.infoEl.addClass("picbutler-sub-imagebed-header-info");
 
-		// Inline badges inside header info
-		const badgeRow = headerSetting.infoEl.createDiv({ cls: "picbutler-sub-imagebed-header-badges" });
-		badgeRow.createSpan({
-			text: subImageBed.enabled ? "Enabled" : "Disabled",
-			cls: `picbutler-sub-imagebed-header-badge ${subImageBed.enabled ? "is-enabled" : "is-disabled"}`,
+		const textarea = body.createEl("textarea", {
+			cls: "picbutler-route-rules-textarea",
+			attr: {
+				rows: "4",
+				spellcheck: "false",
+				placeholder: [
+					"note:Papers/** -> Papers/_assets",
+					"name:^paper-.* -> Papers/_assets",
+					"path:Templates/** -> ignore",
+				].join("\n"),
+			},
 		});
-		badgeRow.createSpan({
-			text: `${ruleCount} rule${ruleCount === 1 ? "" : "s"}`,
-			cls: "picbutler-sub-imagebed-header-badge",
-		});
-		if (subImageBed.protectedPatterns.length > 0) {
-			badgeRow.createSpan({
-				text: `${subImageBed.protectedPatterns.length} protected`,
-				cls: "picbutler-sub-imagebed-header-badge",
-			});
-		}
+		textarea.value = this.plugin.settings.routeRulesText;
 
-		headerSetting.settingEl.addEventListener("click", (event) => {
-			const target = event.target;
-			if (!(target instanceof HTMLElement)) {
-				return;
+		const errorEl = body.createDiv({ cls: "picbutler-field-error is-hidden" });
+		const checkSyntax = (): void => {
+			const parsed = parseRouteRules(textarea.value);
+			if (parsed.errors.length > 0) {
+				setInlineError(errorEl, textarea, parsed.errors.join(" "));
+			} else {
+				setInlineError(errorEl, textarea, null);
 			}
-			if (target.closest(".setting-item-control")) {
-				return;
-			}
-			void this.toggleSubImageBedCollapsed(subImageBed);
-		});
-
-		const content = section.createDiv({
-			cls: `picbutler-sub-imagebed-card-content${subImageBed.collapsed ? " is-collapsed" : ""}`,
-		});
-
-		const body = content.createDiv({
-			cls: "picbutler-sub-imagebed-card-body",
-		});
-		this.renderSubImageBedBasics(body, subImageBed);
-		this.renderSubImageBedCollectionRules(body, subImageBed);
-		this.renderSubImageBedProtection(body, subImageBed);
-	}
-
-	private renderSubImageBedBasics(containerEl: HTMLElement, subImageBed: SubImageBedSettings): void {
-		const section = containerEl.createDiv({ cls: "picbutler-sub-imagebed-panel" });
-		new Setting(section).setName("Destination").setHeading();
-
-		const fields = section.createDiv({ cls: "picbutler-sub-imagebed-fields" });
-
-		// Name field
-		const nameField = fields.createDiv({ cls: "picbutler-sub-imagebed-field" });
-		nameField.createEl("label", { text: "Name", cls: "picbutler-sub-imagebed-field-label" });
-		nameField.createEl("span", { text: "Used to identify this sub-imagebed in settings.", cls: "picbutler-sub-imagebed-field-desc" });
-		const nameInput = nameField.createEl("input", {
-			type: "text",
-			cls: "picbutler-sub-imagebed-field-input",
-			placeholder: "For example: Papers",
-			value: subImageBed.name,
-		});
-		nameInput.addEventListener("change", () => {
-			void (async () => {
-				subImageBed.name = nameInput.value.trim();
-				await this.plugin.saveSettings();
-			})();
-		});
-
-		// Path field
-		const pathField = fields.createDiv({ cls: "picbutler-sub-imagebed-field" });
-		pathField.createEl("label", { text: "Path", cls: "picbutler-sub-imagebed-field-label" });
-		pathField.createEl("span", { text: "Files routed here are stored in this folder.", cls: "picbutler-sub-imagebed-field-desc" });
-		const pathInput = pathField.createEl("input", {
-			type: "text",
-			cls: "picbutler-sub-imagebed-field-input",
-			placeholder: "For example: Papers/_assets",
-			value: subImageBed.path,
-		});
-		new FolderSuggest(this.app, pathInput);
-		let draftPath = subImageBed.path;
-		pathInput.addEventListener("input", () => {
-			draftPath = pathInput.value;
-		});
-		const commitPath = async () => {
-			const validated = validateImageBedPath(draftPath);
-			if (validated !== draftPath.trim()) {
-				new Notice(`Sub-imagebed path cannot contain '..' or be absolute. Reset to '${validated}'.`);
-			}
-			subImageBed.path = validated;
-			pathInput.value = validated;
-			await this.plugin.saveSettings();
-			this.display();
 		};
-		pathInput.addEventListener("blur", () => {
-			void commitPath();
+		checkSyntax();
+
+		textarea.addEventListener("input", () => {
+			checkSyntax();
 		});
-		pathInput.addEventListener("keydown", (event) => {
-			if (event.key === "Enter") {
-				event.preventDefault();
-				void commitPath();
-			}
-		});
-	}
-
-	private renderSubImageBedCollectionRules(containerEl: HTMLElement, subImageBed: SubImageBedSettings): void {
-		const section = containerEl.createDiv({ cls: "picbutler-sub-imagebed-panel" });
-		const header = section.createDiv({ cls: "picbutler-sub-imagebed-panel-header" });
-		new Setting(header).setName("Collect files").setHeading();
-		header.createEl("span", {
-			text: "Rules are checked top to bottom. Any match routes into this sub-imagebed, and each rule can limit which media it applies to.",
-		});
-
-		for (const [index, rule] of subImageBed.collectionRules.entries()) {
-			const ruleRow = section.createDiv({ cls: "picbutler-rule-row" });
-
-			// Rule header: number + remove
-			const ruleHeader = ruleRow.createDiv({ cls: "picbutler-rule-header" });
-			ruleHeader.createEl("span", { cls: "picbutler-rule-number", text: `Rule ${index + 1}` });
-			const removeBtn = ruleHeader.createEl("button", {
-				cls: "picbutler-rule-remove",
-				attr: { "aria-label": "Remove rule" },
-			});
-			setIcon(removeBtn, "trash-2");
-			removeBtn.disabled = subImageBed.collectionRules.length <= 1;
-			removeBtn.addEventListener("click", () => {
-				void (async () => {
-					subImageBed.collectionRules.splice(index, 1);
-					await this.plugin.saveSettings();
-					this.display();
-				})();
-			});
-
-			// Config row: match type + media scope
-			const configRow = ruleRow.createDiv({ cls: "picbutler-rule-config" });
-
-			const matchWrapper = configRow.createDiv({ cls: "picbutler-rule-select-wrapper" });
-			matchWrapper.createEl("label", { text: "Match", cls: "picbutler-rule-select-label" });
-			const matchSelect = matchWrapper.createEl("select", { cls: "dropdown" });
-			for (const [value, label] of Object.entries(SUB_IMAGE_BED_MATCHER_LABELS)) {
-				matchSelect.createEl("option", { text: label, value });
-			}
-			matchSelect.value = rule.type;
-			matchSelect.addEventListener("change", () => {
-				void (async () => {
-					rule.type = matchSelect.value as SubImageBedMatcherType;
-					await this.plugin.saveSettings();
-					this.display();
-				})();
-			});
-
-			const scopeWrapper = configRow.createDiv({ cls: "picbutler-rule-select-wrapper" });
-			scopeWrapper.createEl("label", { text: "Media", cls: "picbutler-rule-select-label" });
-			const scopeSelect = scopeWrapper.createEl("select", { cls: "dropdown" });
-			for (const [value, label] of Object.entries(SUB_IMAGE_BED_MEDIA_SCOPE_LABELS)) {
-				scopeSelect.createEl("option", { text: label, value });
-			}
-			scopeSelect.value = rule.mediaScope;
-			scopeSelect.addEventListener("change", () => {
-				void (async () => {
-					rule.mediaScope = scopeSelect.value as SubImageBedMediaScopeType;
-					if (rule.mediaScope !== "custom") {
-						rule.extensions = [];
-					}
-					await this.plugin.saveSettings();
-					this.display();
-				})();
-			});
-
-			// Pattern row
-			const patternRow = ruleRow.createDiv({ cls: "picbutler-rule-pattern" });
-			const patternInput = patternRow.createEl("input", {
-				type: "text",
-				cls: "picbutler-rule-pattern-input",
-				placeholder: this.getCollectionRulePlaceholder(rule.type),
-				value: rule.pattern,
-			});
-			patternInput.addEventListener("change", () => {
-				void (async () => {
-					rule.pattern = patternInput.value.trim();
-					await this.plugin.saveSettings();
-				})();
-			});
-
-			if (rule.mediaScope === "custom") {
-				const extRow = ruleRow.createDiv({ cls: "picbutler-rule-extensions" });
-				extRow.createEl("span", { cls: "picbutler-rule-ext-label", text: "Extensions" });
-				const extInput = extRow.createEl("input", {
-					type: "text",
-					cls: "picbutler-rule-ext-input",
-					placeholder: "png, jpg, webp",
-					value: rule.extensions.join(", "),
-				});
-				extInput.addEventListener("change", () => {
-					void (async () => {
-						rule.extensions = extInput.value
-							.split(",")
-							.map((segment) => segment.trim().replace(/^\./, "").toLowerCase())
-							.filter((segment) => /^[a-z0-9]{1,10}$/.test(segment));
-						await this.plugin.saveSettings();
-					})();
-				});
-			}
-		}
-
-		const addRuleRow = section.createDiv({ cls: "picbutler-rule-add-row" });
-		const addBtn = addRuleRow.createEl("button", {
-			text: "+ add rule",
-			cls: "mod-cta",
-		});
-		addBtn.addEventListener("click", () => {
+		textarea.addEventListener("change", () => {
 			void (async () => {
-				subImageBed.collectionRules.push({ type: "note", pattern: "", mediaScope: "images", extensions: [] });
+				this.plugin.settings.routeRulesText = textarea.value;
+				checkSyntax();
 				await this.plugin.saveSettings();
-				this.display();
+				onRoutingChanged();
 			})();
 		});
-	}
-
-	private renderSubImageBedProtection(containerEl: HTMLElement, subImageBed: SubImageBedSettings): void {
-		const section = containerEl.createDiv({ cls: "picbutler-sub-imagebed-panel" });
-		const header = section.createDiv({ cls: "picbutler-sub-imagebed-panel-header" });
-		new Setting(header).setName("Protection").setHeading();
-		header.createEl("span", {
-			text: "Optional patterns that should be ignored before this sub-imagebed collects files.",
-		});
-
-		const fields = section.createDiv({ cls: "picbutler-sub-imagebed-fields" });
-		const patternField = fields.createDiv({ cls: "picbutler-sub-imagebed-field" });
-		patternField.createEl("label", { text: "Protected file patterns", cls: "picbutler-sub-imagebed-field-label" });
-		patternField.createEl("span", { text: "Use comma-separated file path patterns.", cls: "picbutler-sub-imagebed-field-desc" });
-		const patternInput = patternField.createEl("input", {
-			type: "text",
-			cls: "picbutler-sub-imagebed-field-input",
-			placeholder: "For example: Papers/Templates/**",
-			value: subImageBed.protectedPatterns.join(", "),
-		});
-		patternInput.addEventListener("change", () => {
-			void (async () => {
-				subImageBed.protectedPatterns = patternInput.value
-					.split(",")
-					.map((segment) => segment.trim())
-					.filter((segment) => segment.length > 0);
-				await this.plugin.saveSettings();
-			})();
-		});
-	}
-
-	private getSubImageBedSummary(subImageBed: SubImageBedSettings): string {
-		return subImageBed.path.trim() || "No path set";
-	}
-
-	private async toggleSubImageBedCollapsed(subImageBed: SubImageBedSettings): Promise<void> {
-		subImageBed.collapsed = !subImageBed.collapsed;
-		await this.plugin.saveSettings();
-		this.display();
-	}
-
-	private getActiveCollectionRuleCount(subImageBed: SubImageBedSettings): number {
-		return subImageBed.collectionRules.filter((rule) => rule.pattern.trim().length > 0).length;
-	}
-
-	private getCollectionRulePlaceholder(type: SubImageBedMatcherType): string {
-		if (type === "note") {
-			return "For example: Papers/**";
-		}
-		if (type === "path") {
-			return "For example: Inbox/**";
-		}
-		return "For example: ^paper-.*";
 	}
 }

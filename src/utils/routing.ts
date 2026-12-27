@@ -30,7 +30,7 @@ export interface ParsedRouteRules {
 }
 
 export interface RouteContext {
-	file: TFile;
+	file: Pick<TFile, "path" | "name" | "extension">;
 	activeNotePath?: string | null;
 }
 
