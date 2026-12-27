@@ -757,6 +757,65 @@
     height: 15px;
 }
 
+.picbutler-filter-row {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-top: 7px;
+    overflow-x: auto;
+    scrollbar-width: none;
+}
+
+.picbutler-filter-row::-webkit-scrollbar {
+    display: none;
+}
+
+.picbutler-filter-chip {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 4px;
+    height: 22px;
+    padding: 0 8px;
+    border: 1px solid transparent;
+    border-radius: 999px;
+    background: var(--background-modifier-hover);
+    color: var(--text-muted);
+    font-size: var(--font-ui-smaller);
+    font-weight: 500;
+    cursor: pointer;
+    user-select: none;
+    transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.picbutler-filter-chip:hover {
+    color: var(--text-normal);
+}
+
+.picbutler-filter-chip.is-active {
+    background: color-mix(in srgb, var(--interactive-accent) 16%, transparent);
+    border-color: color-mix(in srgb, var(--interactive-accent) 32%, transparent);
+    color: var(--interactive-accent);
+}
+
+.picbutler-filter-chip:focus-visible {
+    outline: 2px solid var(--interactive-accent);
+    outline-offset: 1px;
+}
+
+.picbutler-filter-chip-count {
+    padding: 0 4px;
+    border-radius: 999px;
+    background: color-mix(in srgb, currentColor 14%, transparent);
+    font-size: 10px;
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+}
+
+.picbutler-filter-chip-count.is-hidden {
+    display: none;
+}
+
 .picbutler-header-meta {
     display: flex;
     align-items: center;
@@ -1812,6 +1871,61 @@
 .picbutler-quicklook-fallback-icon svg {
     width: 40px;
     height: 40px;
+}
+
+.picbutler-quicklook-refs {
+    display: flex;
+    flex: 0 0 auto;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 16px;
+    border-top: 1px solid var(--background-modifier-border);
+    background: var(--background-primary);
+    font-size: var(--font-ui-smaller);
+}
+
+.picbutler-quicklook-refs-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--text-muted);
+    white-space: nowrap;
+}
+
+.picbutler-quicklook-refs-icon {
+    display: inline-flex;
+}
+
+.picbutler-quicklook-refs-icon svg {
+    width: 13px;
+    height: 13px;
+}
+
+.picbutler-quicklook-refs-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+}
+
+.picbutler-quicklook-ref-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 22px;
+    padding: 0 8px;
+    border-radius: 999px;
+    font-size: var(--font-ui-smaller);
+}
+
+.picbutler-quicklook-ref-pill-icon {
+    display: inline-flex;
+    color: var(--text-muted);
+}
+
+.picbutler-quicklook-ref-pill-icon svg {
+    width: 12px;
+    height: 12px;
 }
 
 /* ---------------------------------------------------------------- motion */

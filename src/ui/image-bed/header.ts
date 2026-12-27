@@ -1,4 +1,5 @@
 import { setIcon } from "obsidian";
+import type { MediaFilter } from "./backlinks";
 import type { ImageBedViewMode, MediaSortBy } from "./media";
 
 export interface HeaderHandlers {
@@ -8,6 +9,7 @@ export interface HeaderHandlers {
 	onToggleSelect: () => void;
 	onMoreMenu: (anchor: HTMLElement) => void;
 	onSortMenu: (anchor: HTMLElement) => void;
+	onFilter: (filter: MediaFilter) => void;
 }
 
 export interface HeaderState {
@@ -16,9 +18,19 @@ export interface HeaderState {
 	query: string;
 	viewMode: ImageBedViewMode;
 	sortBy: MediaSortBy;
+	filter: MediaFilter;
+	unusedCount: number;
 	selecting: boolean;
 	stats: string;
 }
+
+const FILTER_OPTIONS: Array<{ value: MediaFilter; label: string }> = [
+	{ value: "all", label: "All" },
+	{ value: "images", label: "Images" },
+	{ value: "av", label: "Audio & video" },
+	{ value: "documents", label: "Documents" },
+	{ value: "unused", label: "Unused" },
+];
 
 const SORT_LABELS: Record<MediaSortBy, string> = {
 	recent: "Recent",
@@ -127,6 +139,22 @@ export function createHeader(parent: HTMLElement, handlers: HeaderHandlers): Hea
 	const moreButton = iconButton(tools, "more-horizontal", "More options");
 	onActivate(moreButton, () => handlers.onMoreMenu(moreButton));
 
+	const filterRow = header.createDiv({
+		cls: "picbutler-filter-row",
+		attr: { role: "tablist", "aria-label": "Filter media" },
+	});
+	const filterChips = new Map<MediaFilter, { el: HTMLElement; countEl: HTMLElement | null }>();
+	for (const { value, label } of FILTER_OPTIONS) {
+		const chip = filterRow.createDiv({
+			cls: "picbutler-filter-chip",
+			attr: { role: "tab", tabindex: "0", "aria-selected": "false" },
+		});
+		chip.createSpan({ text: label });
+		const countEl = value === "unused" ? chip.createSpan({ cls: "picbutler-filter-chip-count" }) : null;
+		onActivate(chip, () => handlers.onFilter(value));
+		filterChips.set(value, { el: chip, countEl });
+	}
+
 	const metaRow = header.createDiv({ cls: "picbutler-header-meta" });
 	const stats = metaRow.createDiv({ cls: "picbutler-header-stats" });
 	const sortButton = metaRow.createDiv({
@@ -157,6 +185,15 @@ export function createHeader(parent: HTMLElement, handlers: HeaderHandlers): Hea
 			const sortText = SORT_LABELS[state.sortBy];
 			sortLabel.setText(sortText);
 			sortButton.setAttribute("aria-label", `Sorted by ${sortText.toLowerCase()}. Change sort order`);
+			for (const [value, { el, countEl }] of filterChips) {
+				const active = value === state.filter;
+				el.toggleClass("is-active", active);
+				el.setAttribute("aria-selected", String(active));
+				if (countEl) {
+					countEl.setText(state.unusedCount > 0 ? String(state.unusedCount) : "");
+					countEl.toggleClass("is-hidden", state.unusedCount === 0);
+				}
+			}
 		},
 		focusSearch(): void {
 			input.focus();

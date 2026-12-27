@@ -3,9 +3,18 @@ import type PicButlerPlugin from "../../main";
 import { VIEW_TYPE_IMAGE_BED } from "../../main";
 import { ensureFolderExists } from "../../utils/file-utils";
 import {
+	buildBacklinkIndex,
+	countUnusedFiles,
+	getReferencingNotes,
+	matchesMediaFilter,
+	MediaFilter,
+} from "./backlinks";
+import {
 	confirmTrashFiles,
 	copyMarkdownLinks,
+	insertMarkdownLinks,
 	openInNewTab,
+	openNoteByPath,
 	previewAndClearUnusedFiles,
 } from "./file-actions";
 import { createHeader, HeaderController } from "./header";
@@ -58,6 +67,9 @@ const WHEEL_ZOOM_THRESHOLD = 60;
 export class ImageBedView extends ItemView {
 	private plugin: PicButlerPlugin;
 	private query = "";
+	private filter: MediaFilter = "all";
+	private unusedCount = 0;
+	private backlinks = new Map<string, string[]>();
 	private bedId: string | null = null;
 	private detail: { stackId: string; returnScrollTop: number } | null = null;
 	private openStackId: string | null = null;
@@ -137,6 +149,12 @@ export class ImageBedView extends ItemView {
 			onMoreMenu: (anchor) => this.openMoreMenu(anchor),
 			onSortMenu: (anchor) =>
 				showSortMenu(anchor, this.prefs.sortBy, (sortBy) => this.updatePrefs({ sortBy }, true)),
+			onFilter: (filter) => {
+				if (this.filter !== filter) {
+					this.filter = filter;
+					this.refresh();
+				}
+			},
 		});
 		this.pageEl = root.createDiv({ cls: "picbutler-page" });
 		this.selectionHost = root.createDiv({ cls: "picbutler-selection-host" });
@@ -151,6 +169,7 @@ export class ImageBedView extends ItemView {
 		this.registerEvent(this.app.vault.on("delete", (file) => this.handleFileChange(file)));
 		this.registerEvent(this.app.vault.on("rename", (file, oldPath) => this.handleFileChange(file, oldPath)));
 		this.registerEvent(this.app.vault.on("modify", (file) => this.handleFileChange(file)));
+		this.registerEvent(this.app.metadataCache.on("resolved", () => this.scheduleRefresh()));
 
 		this.refresh();
 	}
@@ -180,6 +199,10 @@ export class ImageBedView extends ItemView {
 		if (!inside(file.path) && !(oldPath && inside(oldPath))) {
 			return;
 		}
+		this.scheduleRefresh();
+	}
+
+	private scheduleRefresh(): void {
 		if (this.refreshTimer !== null) {
 			window.clearTimeout(this.refreshTimer);
 		}
@@ -247,10 +270,16 @@ export class ImageBedView extends ItemView {
 		const sortBy = this.prefs.sortBy;
 		const allFiles = sortFiles(this.collectFiles(folder), sortBy);
 		this.pruneTileCache(allFiles);
+		this.backlinks = buildBacklinkIndex(this.app.metadataCache.resolvedLinks);
+		this.unusedCount = countUnusedFiles(allFiles, this.backlinks);
+
+		const filterMatched = allFiles.filter((file) =>
+			matchesMediaFilter(file, this.filter, this.backlinks)
+		);
 		const query = this.query.trim().toLowerCase();
 		const filtered = query
-			? allFiles.filter((file) => file.path.toLowerCase().includes(query))
-			: allFiles;
+			? filterMatched.filter((file) => file.path.toLowerCase().includes(query))
+			: filterMatched;
 		this.statsText = this.getStatsText(allFiles, filtered);
 
 		if (allFiles.length === 0) {
@@ -259,7 +288,7 @@ export class ImageBedView extends ItemView {
 			return;
 		}
 
-		const groups = groupImageBedFiles(allFiles, bed.path);
+		const groups = groupImageBedFiles(filterMatched, bed.path);
 		const sections = filterImageBedSections(groups, this.query);
 		const stacks = sortStacks(sections.stacks, sortBy);
 		for (const stack of stacks) {
@@ -280,7 +309,27 @@ export class ImageBedView extends ItemView {
 		}
 
 		if (filtered.length === 0) {
-			renderEmpty(page, `No media matches “${this.query.trim()}”.`, "search-x");
+			const msg = this.query.trim()
+				? `No media matches “${this.query.trim()}”.`
+				: this.filter === "unused"
+					? "All files in this image bed are referenced."
+					: "No files match the current filter.";
+			renderEmpty(
+				page,
+				msg,
+				this.query.trim() ? "search-x" : "filter-x",
+				this.filter !== "all"
+					? [
+						{
+							label: "Show all files",
+							onClick: () => {
+								this.filter = "all";
+								this.refresh();
+							},
+						},
+					]
+					: []
+			);
 			return;
 		}
 
@@ -314,7 +363,7 @@ export class ImageBedView extends ItemView {
 		if (allFiles.length === 0) {
 			return "No media";
 		}
-		if (this.query.trim()) {
+		if (this.query.trim() || this.filter !== "all") {
 			return `${filtered.length} of ${allFiles.length} files match`;
 		}
 		const totalSize = allFiles.reduce((sum, file) => sum + file.stat.size, 0);
@@ -533,6 +582,7 @@ export class ImageBedView extends ItemView {
 				{ count: visibleSelected.length, total: this.pageFiles.length },
 				{
 					selectAll: () => this.selectFiles(this.pageFiles),
+					insertLinks: () => void insertMarkdownLinks(this.app, this.visibleSelected),
 					copyLinks: () => void copyMarkdownLinks(this.app, this.visibleSelected),
 					deleteSelected: () => void this.deleteFiles(this.visibleSelected),
 					clear: () => this.clearSelection(),
@@ -545,6 +595,8 @@ export class ImageBedView extends ItemView {
 			query: this.query,
 			viewMode: this.prefs.viewMode,
 			sortBy: this.prefs.sortBy,
+			filter: this.filter,
+			unusedCount: this.unusedCount,
 			selecting: active,
 			stats: this.statsText,
 		});
@@ -570,7 +622,10 @@ export class ImageBedView extends ItemView {
 		}
 		new QuickLookModal(this.app, files, index, {
 			openInTab: (file) => openInNewTab(this.app, file),
+			insertLink: (file) => void insertMarkdownLinks(this.app, [file]),
 			copyLink: (file) => void copyMarkdownLinks(this.app, [file]),
+			getReferencingNotes: (file) => getReferencingNotes(this.backlinks, file.path),
+			openNote: (notePath) => openNoteByPath(this.app, notePath),
 			deleteFile: (file) => this.deleteFiles([file]),
 		}).open();
 	}
@@ -624,6 +679,7 @@ export class ImageBedView extends ItemView {
 		showFileMenu(anchor, {
 			quickLook: () => this.quickLook(tile),
 			openInTab: () => openInNewTab(this.app, file),
+			insertLink: () => void insertMarkdownLinks(this.app, [file]),
 			copyLink: () => void copyMarkdownLinks(this.app, [file]),
 			isSelected: this.selected.has(file.path),
 			toggleSelect: () => {
@@ -632,6 +688,8 @@ export class ImageBedView extends ItemView {
 				this.setSelected(result.selected, result.anchor);
 			},
 			deleteFile: () => void this.deleteFiles([file]),
+			referencingNotes: getReferencingNotes(this.backlinks, file.path),
+			openNote: (notePath) => openNoteByPath(this.app, notePath),
 		});
 	}
 
@@ -679,6 +737,7 @@ export class ImageBedView extends ItemView {
 			}
 		});
 		this.registerDomEvent(page, "contextmenu", (event) => this.handleContextMenu(event));
+		this.registerDomEvent(page, "dragstart", (event) => this.handleDragStart(event));
 		this.registerDomEvent(page, "pointermove", (event) => this.handleScrub(event));
 		this.registerDomEvent(page, "pointerleave", () => this.endScrub());
 		this.registerDomEvent(page, "focusin", (event) => {
@@ -772,6 +831,25 @@ export class ImageBedView extends ItemView {
 			default:
 				return false;
 		}
+	}
+
+	private handleDragStart(event: DragEvent): void {
+		const target = event.target instanceof Element ? event.target : null;
+		const fileTile = target?.closest<HTMLElement>(".picbutler-file-tile");
+		const file = this.getFile(fileTile?.dataset.path);
+		if (!file || !event.dataTransfer) {
+			return;
+		}
+		const filesToDrag =
+			this.selected.has(file.path) && this.visibleSelected.length > 0
+				? this.visibleSelected
+				: [file];
+		const sourcePath = this.app.workspace.getActiveFile()?.path ?? "";
+		const markdown = filesToDrag
+			.map((item) => this.app.fileManager.generateMarkdownLink(item, sourcePath))
+			.join("\n");
+		event.dataTransfer.effectAllowed = "copy";
+		event.dataTransfer.setData("text/plain", markdown);
 	}
 
 	private handleContextMenu(event: MouseEvent): void {
