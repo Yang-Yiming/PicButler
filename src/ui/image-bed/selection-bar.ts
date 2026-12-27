@@ -7,6 +7,7 @@ export interface SelectionBarState {
 
 export interface SelectionBarHandlers {
 	selectAll: () => void;
+	insertLinks: () => void;
 	copyLinks: () => void;
 	deleteSelected: () => void;
 	clear: () => void;
@@ -51,6 +52,9 @@ export function renderSelectionBar(
 	const all = barButton(actions, "All", "check-check", h.selectAll);
 	all.disabled = state.total === 0 || state.count >= state.total;
 	all.setAttribute("aria-label", "Select all visible files");
+	const insert = barButton(actions, "Insert", "file-input", h.insertLinks);
+	insert.disabled = state.count === 0;
+	insert.setAttribute("aria-label", "Insert selected links into active note");
 	const copy = barButton(actions, "Copy links", "link", h.copyLinks);
 	copy.disabled = state.count === 0;
 	const del = barButton(actions, "Delete", "trash-2", h.deleteSelected, "mod-warning");

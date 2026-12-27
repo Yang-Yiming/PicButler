@@ -51,6 +51,7 @@ export function createFileTile(app: App, file: TFile): HTMLElement {
 		attr: {
 			role: "option",
 			tabindex: "-1",
+			draggable: "true",
 			"aria-selected": "false",
 			"aria-label": `${file.name}, ${formatFileSize(file.stat.size)}, ${formatDate(file.stat.mtime)}`,
 			title: `${file.path}\n${formatFileSize(file.stat.size)} · ${formatDate(file.stat.mtime)}`,

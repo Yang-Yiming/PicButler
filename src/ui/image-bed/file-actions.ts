@@ -1,10 +1,51 @@
-import { App, Notice, TFile } from "obsidian";
+import { App, MarkdownView, Notice, TFile } from "obsidian";
 import type PicButlerPlugin from "../../main";
 import { ConfirmationModal } from "../confirmation-modal";
 import { PreviewModal } from "../preview-modal";
 
 export function openInNewTab(app: App, file: TFile): void {
 	void app.workspace.getLeaf("tab").openFile(file);
+}
+
+export function openNoteByPath(app: App, notePath: string): void {
+	void app.workspace.openLinkText(notePath, "", false);
+}
+
+function findTargetMarkdownView(app: App): MarkdownView | null {
+	const active = app.workspace.getActiveViewOfType(MarkdownView);
+	if (active) {
+		return active;
+	}
+	const recentLeaf = app.workspace.getMostRecentLeaf();
+	if (recentLeaf?.view instanceof MarkdownView) {
+		return recentLeaf.view;
+	}
+	for (const leaf of app.workspace.getLeavesOfType("markdown")) {
+		if (leaf.view instanceof MarkdownView) {
+			return leaf.view;
+		}
+	}
+	return null;
+}
+
+export function insertMarkdownLinks(app: App, files: TFile[]): boolean {
+	if (files.length === 0) {
+		return false;
+	}
+	const view = findTargetMarkdownView(app);
+	if (!view || !view.file) {
+		new Notice("No active Markdown note found to insert into.");
+		return false;
+	}
+	const sourcePath = view.file.path;
+	const text = files.map((file) => app.fileManager.generateMarkdownLink(file, sourcePath)).join("\n");
+	view.editor.replaceSelection(text);
+	new Notice(
+		files.length === 1
+			? `Inserted link into “${view.file.basename}”.`
+			: `Inserted ${files.length} links into “${view.file.basename}”.`
+	);
+	return true;
 }
 
 export async function copyMarkdownLinks(app: App, files: TFile[]): Promise<void> {

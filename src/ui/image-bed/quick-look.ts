@@ -3,7 +3,10 @@ import { formatDate, formatFileSize, getFileIconName, getMediaKind } from "./med
 
 export interface QuickLookActions {
 	openInTab: (file: TFile) => void;
+	insertLink: (file: TFile) => void;
 	copyLink: (file: TFile) => void;
+	getReferencingNotes: (file: TFile) => string[];
+	openNote: (notePath: string) => void;
 	/** Resolves true when the file was actually deleted. */
 	deleteFile: (file: TFile) => Promise<boolean>;
 }
@@ -19,6 +22,7 @@ export class QuickLookModal extends Modal {
 	private prevButton!: HTMLElement;
 	private nextButton!: HTMLElement;
 	private backdropButton!: HTMLElement;
+	private refsEl!: HTMLElement;
 	private backdropMode: "checker" | "light" | "dark" = "checker";
 
 	constructor(app: App, files: TFile[], index: number, private actions: QuickLookActions) {
@@ -40,6 +44,9 @@ export class QuickLookModal extends Modal {
 		const tools = bar.createDiv({ cls: "picbutler-quicklook-tools" });
 		this.counterEl = tools.createSpan({ cls: "picbutler-quicklook-counter" });
 		this.backdropButton = this.tool(tools, "contrast", "Cycle preview background", () => this.cycleBackdrop());
+		this.tool(tools, "file-input", "Insert into active note", () => {
+			this.withCurrent((file) => this.actions.insertLink(file));
+		});
 		this.tool(tools, "link", "Copy Markdown link", () => this.withCurrent((file) => this.actions.copyLink(file)));
 		this.tool(tools, "external-link", "Open in new tab", () => {
 			this.withCurrent((file) => this.actions.openInTab(file));
@@ -51,6 +58,8 @@ export class QuickLookModal extends Modal {
 		this.prevButton = this.tool(body, "chevron-left", "Previous", () => this.step(-1), "picbutler-quicklook-nav is-prev");
 		this.stageEl = body.createDiv({ cls: "picbutler-quicklook-stage" });
 		this.nextButton = this.tool(body, "chevron-right", "Next", () => this.step(1), "picbutler-quicklook-nav is-next");
+
+		this.refsEl = contentEl.createDiv({ cls: "picbutler-quicklook-refs" });
 
 		this.scope.register([], "ArrowLeft", () => {
 			this.step(-1);
@@ -142,6 +151,33 @@ export class QuickLookModal extends Modal {
 		);
 	}
 
+	private renderReferences(file: TFile): void {
+		this.refsEl.empty();
+		const notes = this.actions.getReferencingNotes(file);
+		const label = this.refsEl.createSpan({ cls: "picbutler-quicklook-refs-label" });
+		if (notes.length === 0) {
+			setIcon(label.createSpan({ cls: "picbutler-quicklook-refs-icon" }), "unlink");
+			label.createSpan({ text: "Not referenced in any note" });
+			return;
+		}
+		setIcon(label.createSpan({ cls: "picbutler-quicklook-refs-icon" }), "link-2");
+		label.createSpan({ text: `Referenced in ${notes.length}:` });
+		const list = this.refsEl.createDiv({ cls: "picbutler-quicklook-refs-list" });
+		for (const notePath of notes) {
+			const noteName = notePath.replace(/\.md$/i, "").split("/").pop() ?? notePath;
+			const pill = list.createEl("button", {
+				cls: "picbutler-quicklook-ref-pill",
+				attr: { title: notePath },
+			});
+			setIcon(pill.createSpan({ cls: "picbutler-quicklook-ref-pill-icon" }), "file-text");
+			pill.createSpan({ text: noteName });
+			pill.addEventListener("click", () => {
+				this.actions.openNote(notePath);
+				this.close();
+			});
+		}
+	}
+
 	private renderCurrent(): void {
 		const file = this.files[this.index];
 		if (!file) {
@@ -155,6 +191,7 @@ export class QuickLookModal extends Modal {
 		this.titleEl_.title = file.path;
 		const baseMeta = `${formatFileSize(file.stat.size)} · ${formatDate(file.stat.mtime)}`;
 		this.metaEl.setText(baseMeta);
+		this.renderReferences(file);
 
 		// Preload the neighbours so arrowing feels instant.
 		for (const neighbour of [this.files[this.index + 1], this.files[this.index - 1]]) {
