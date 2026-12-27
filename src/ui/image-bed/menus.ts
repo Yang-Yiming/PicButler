@@ -116,6 +116,20 @@ export function showMoreMenu(anchor: HTMLElement, prefs: BrowserPrefs, h: MoreMe
 	showMenuAt(menu, anchor);
 }
 
+export function showSortMenu(
+	anchor: HTMLElement,
+	current: MediaSortBy,
+	onPick: (value: MediaSortBy) => void
+): void {
+	const menu = new Menu();
+	for (const [value, label] of SORT_OPTIONS) {
+		menu.addItem((item) =>
+			item.setTitle(label).setChecked(current === value).onClick(() => onPick(value))
+		);
+	}
+	showMenuAt(menu, anchor);
+}
+
 export function showImageBedMenu(
 	anchor: HTMLElement,
 	beds: ImageBedOption[],

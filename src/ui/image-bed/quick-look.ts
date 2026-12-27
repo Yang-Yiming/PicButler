@@ -18,6 +18,8 @@ export class QuickLookModal extends Modal {
 	private counterEl!: HTMLElement;
 	private prevButton!: HTMLElement;
 	private nextButton!: HTMLElement;
+	private backdropButton!: HTMLElement;
+	private backdropMode: "checker" | "light" | "dark" = "checker";
 
 	constructor(app: App, files: TFile[], index: number, private actions: QuickLookActions) {
 		super(app);
@@ -37,6 +39,7 @@ export class QuickLookModal extends Modal {
 		this.metaEl = copy.createDiv({ cls: "picbutler-quicklook-meta" });
 		const tools = bar.createDiv({ cls: "picbutler-quicklook-tools" });
 		this.counterEl = tools.createSpan({ cls: "picbutler-quicklook-counter" });
+		this.backdropButton = this.tool(tools, "contrast", "Cycle preview background", () => this.cycleBackdrop());
 		this.tool(tools, "link", "Copy Markdown link", () => this.withCurrent((file) => this.actions.copyLink(file)));
 		this.tool(tools, "external-link", "Open in new tab", () => {
 			this.withCurrent((file) => this.actions.openInTab(file));
@@ -121,6 +124,24 @@ export class QuickLookModal extends Modal {
 		this.renderCurrent();
 	}
 
+	private cycleBackdrop(): void {
+		const order: Array<"checker" | "light" | "dark"> = ["checker", "light", "dark"];
+		const next = order[(order.indexOf(this.backdropMode) + 1) % order.length] ?? "checker";
+		this.backdropMode = next;
+		this.applyBackdropClass();
+	}
+
+	private applyBackdropClass(): void {
+		this.stageEl.toggleClass("is-backdrop-checker", this.backdropMode === "checker");
+		this.stageEl.toggleClass("is-backdrop-light", this.backdropMode === "light");
+		this.stageEl.toggleClass("is-backdrop-dark", this.backdropMode === "dark");
+		const labels = { checker: "Checkerboard", light: "Light", dark: "Dark" };
+		this.backdropButton.setAttribute(
+			"aria-label",
+			`Preview background: ${labels[this.backdropMode]}. Click to switch`
+		);
+	}
+
 	private renderCurrent(): void {
 		const file = this.files[this.index];
 		if (!file) {
@@ -146,6 +167,8 @@ export class QuickLookModal extends Modal {
 		const src = this.app.vault.getResourcePath(file);
 		const kind = getMediaKind(file.extension);
 		if (kind === "image") {
+			this.backdropButton.removeClass("is-hidden");
+			this.applyBackdropClass();
 			const img = this.stageEl.createEl("img", { attr: { alt: file.name, src } });
 			img.addEventListener("load", () => {
 				if (this.files[this.index] === file && img.naturalWidth > 0) {
@@ -154,6 +177,8 @@ export class QuickLookModal extends Modal {
 			});
 			return;
 		}
+		this.backdropButton.addClass("is-hidden");
+		this.stageEl.removeClass("is-backdrop-checker", "is-backdrop-light", "is-backdrop-dark");
 		if (kind === "video") {
 			this.stageEl.createEl("video", { attr: { src, controls: "" } });
 			return;

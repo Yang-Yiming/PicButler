@@ -19,6 +19,7 @@ export function detachedDiv(info: Parameters<DocumentFragment["createDiv"]>[0]):
 /** Renders an image (lazy) or a type icon + extension into a thumbnail container. */
 export function renderThumb(app: App, container: HTMLElement, file: TFile): void {
 	if (getMediaKind(file.extension) === "image") {
+		container.addClass("picbutler-checkerboard");
 		const img = container.createEl("img", {
 			attr: { loading: "lazy", alt: file.name, draggable: "false" },
 		});

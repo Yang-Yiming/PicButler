@@ -46,10 +46,31 @@ function sectionHeader(
 	header.createSpan({ cls: "picbutler-section-count", text: count });
 }
 
-export function renderEmpty(parent: HTMLElement, message: string, icon = "image-off"): void {
+export interface EmptyStateAction {
+	label: string;
+	primary?: boolean;
+	onClick: () => void;
+}
+
+export function renderEmpty(
+	parent: HTMLElement,
+	message: string,
+	icon = "image-off",
+	actions: EmptyStateAction[] = []
+): void {
 	const empty = parent.createDiv({ cls: "picbutler-empty" });
 	setIcon(empty.createDiv({ cls: "picbutler-empty-icon" }), icon);
 	empty.createDiv({ text: message });
+	if (actions.length > 0) {
+		const row = empty.createDiv({ cls: "picbutler-empty-actions" });
+		for (const action of actions) {
+			const btn = row.createEl("button", {
+				text: action.label,
+				cls: action.primary ? "mod-cta" : "",
+			});
+			btn.addEventListener("click", action.onClick);
+		}
+	}
 }
 
 export function renderFilesPage(parent: HTMLElement, files: TFile[], deps: PageDeps): ScopeMap {

@@ -1,5 +1,5 @@
 import { setIcon } from "obsidian";
-import type { ImageBedViewMode } from "./media";
+import type { ImageBedViewMode, MediaSortBy } from "./media";
 
 export interface HeaderHandlers {
 	onImageBedMenu: (anchor: HTMLElement) => void;
@@ -7,6 +7,7 @@ export interface HeaderHandlers {
 	onViewMode: (mode: ImageBedViewMode) => void;
 	onToggleSelect: () => void;
 	onMoreMenu: (anchor: HTMLElement) => void;
+	onSortMenu: (anchor: HTMLElement) => void;
 }
 
 export interface HeaderState {
@@ -14,9 +15,16 @@ export interface HeaderState {
 	imageBedPath: string;
 	query: string;
 	viewMode: ImageBedViewMode;
+	sortBy: MediaSortBy;
 	selecting: boolean;
 	stats: string;
 }
+
+const SORT_LABELS: Record<MediaSortBy, string> = {
+	recent: "Recent",
+	name: "Name",
+	size: "Size",
+};
 
 export interface HeaderController {
 	update: (state: HeaderState) => void;
@@ -119,7 +127,15 @@ export function createHeader(parent: HTMLElement, handlers: HeaderHandlers): Hea
 	const moreButton = iconButton(tools, "more-horizontal", "More options");
 	onActivate(moreButton, () => handlers.onMoreMenu(moreButton));
 
-	const stats = header.createDiv({ cls: "picbutler-header-stats" });
+	const metaRow = header.createDiv({ cls: "picbutler-header-meta" });
+	const stats = metaRow.createDiv({ cls: "picbutler-header-stats" });
+	const sortButton = metaRow.createDiv({
+		cls: "picbutler-sort-pill",
+		attr: { role: "button", tabindex: "0", "aria-haspopup": "menu", "aria-label": "Change sort order" },
+	});
+	setIcon(sortButton.createSpan({ cls: "picbutler-sort-pill-icon" }), "arrow-up-down");
+	const sortLabel = sortButton.createSpan({ cls: "picbutler-sort-pill-label" });
+	onActivate(sortButton, () => handlers.onSortMenu(sortButton));
 
 	return {
 		update(state: HeaderState): void {
@@ -138,6 +154,9 @@ export function createHeader(parent: HTMLElement, handlers: HeaderHandlers): Hea
 			selectButton.toggleClass("is-active", state.selecting);
 			selectButton.setAttribute("aria-pressed", String(state.selecting));
 			stats.setText(state.stats);
+			const sortText = SORT_LABELS[state.sortBy];
+			sortLabel.setText(sortText);
+			sortButton.setAttribute("aria-label", `Sorted by ${sortText.toLowerCase()}. Change sort order`);
 		},
 		focusSearch(): void {
 			input.focus();
