@@ -24,9 +24,231 @@
 }
 
 .picbutler-settings-section {
-    margin: 18px 0 24px;
-    padding-top: 6px;
-    border-top: 1px solid var(--background-modifier-border);
+    margin: 12px 0 18px;
+}
+
+/* Inline validation & naming preview */
+.picbutler-field-error {
+    margin-top: 4px;
+    color: var(--text-error);
+    font-size: var(--font-ui-smaller);
+    line-height: 1.4;
+}
+
+.picbutler-field-error.is-hidden {
+    display: none;
+}
+
+.picbutler-sub-imagebed-card input.is-invalid,
+.picbutler-route-rules-textarea.is-invalid,
+.setting-item input.is-invalid {
+    border-color: var(--text-error);
+}
+
+.picbutler-naming-preview {
+    margin-top: 6px;
+    font-size: var(--font-ui-smaller);
+    color: var(--text-muted);
+    word-break: break-all;
+}
+
+.picbutler-naming-preview-label {
+    font-weight: 500;
+}
+
+.picbutler-naming-preview-code {
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: var(--background-secondary);
+    color: var(--text-normal);
+    font-family: var(--font-monospace);
+    font-size: 0.92em;
+}
+
+/* Collapsible settings details (Advanced routing rules & Route tester) */
+.picbutler-settings-details {
+    margin: 12px 0;
+    border: 1px solid var(--background-modifier-border);
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--background-secondary) 35%, transparent);
+    overflow: hidden;
+}
+
+.picbutler-settings-details-summary {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 14px;
+    cursor: pointer;
+    font-size: var(--font-ui-small);
+    font-weight: 600;
+    color: var(--text-normal);
+    user-select: none;
+    list-style: none;
+}
+
+.picbutler-settings-details-summary::-webkit-details-marker {
+    display: none;
+}
+
+.picbutler-settings-details-summary::after {
+    content: "";
+    margin-left: auto;
+    width: 6px;
+    height: 6px;
+    border-right: 1.5px solid var(--text-muted);
+    border-bottom: 1.5px solid var(--text-muted);
+    transform: rotate(-45deg);
+    transition: transform 0.18s ease;
+}
+
+.picbutler-settings-details[open] > .picbutler-settings-details-summary::after {
+    transform: rotate(45deg);
+}
+
+.picbutler-settings-details-summary:hover {
+    background: var(--background-secondary);
+}
+
+.picbutler-settings-details-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--interactive-accent);
+}
+
+.picbutler-settings-details-icon svg {
+    width: 15px;
+    height: 15px;
+}
+
+.picbutler-advanced-routing-body,
+.picbutler-route-tester {
+    padding: 4px 14px 14px;
+    border-top: 1px solid color-mix(in srgb, var(--background-modifier-border) 60%, transparent);
+}
+
+.picbutler-route-tester-desc {
+    margin: 8px 0 10px;
+    color: var(--text-muted);
+    font-size: var(--font-ui-smaller);
+    line-height: 1.45;
+}
+
+.picbutler-route-rules-textarea {
+    width: 100%;
+    min-height: 88px;
+    padding: 8px 10px;
+    border: 1px solid var(--background-modifier-border);
+    border-radius: 8px;
+    background: var(--background-primary);
+    color: var(--text-normal);
+    font-family: var(--font-monospace);
+    font-size: var(--font-ui-smaller);
+    line-height: 1.5;
+    resize: vertical;
+}
+
+.picbutler-route-rules-textarea:focus {
+    border-color: var(--interactive-accent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--interactive-accent) 16%, transparent);
+    outline: none;
+}
+
+.picbutler-route-tester-inputs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+}
+
+.picbutler-route-result {
+    margin-top: 12px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--background-modifier-border);
+    background: var(--background-primary);
+}
+
+.picbutler-route-result-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.picbutler-route-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+}
+
+.picbutler-route-badge.is-route {
+    color: var(--interactive-accent);
+    background: color-mix(in srgb, var(--interactive-accent) 12%, var(--background-secondary));
+    border: 1px solid color-mix(in srgb, var(--interactive-accent) 30%, var(--background-modifier-border));
+}
+
+.picbutler-route-badge.is-ignore {
+    color: var(--text-warning);
+    background: color-mix(in srgb, var(--text-warning) 12%, var(--background-secondary));
+    border: 1px solid color-mix(in srgb, var(--text-warning) 30%, var(--background-modifier-border));
+}
+
+.picbutler-route-badge.is-skipped {
+    color: var(--text-muted);
+    background: var(--background-secondary);
+    border: 1px solid var(--background-modifier-border);
+}
+
+.picbutler-route-target {
+    font-family: var(--font-monospace);
+    font-size: var(--font-ui-smaller);
+    color: var(--text-normal);
+}
+
+.picbutler-route-reason {
+    margin-top: 6px;
+    color: var(--text-muted);
+    font-size: var(--font-ui-smaller);
+}
+
+.picbutler-rule-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+}
+
+.picbutler-rule-action-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border-radius: 6px;
+    border: none;
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+    transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.picbutler-rule-action-btn:hover:not(:disabled) {
+    background: var(--background-modifier-hover);
+    color: var(--text-normal);
+}
+
+.picbutler-rule-action-btn:disabled {
+    opacity: 0.3;
+    cursor: not-allowed;
+}
+
+.picbutler-rule-action-btn svg {
+    width: 13px;
+    height: 13px;
 }
 
 .picbutler-settings-section-header {
@@ -526,7 +748,8 @@
         width: 100%;
     }
 
-    .picbutler-rule-config {
+    .picbutler-rule-config,
+    .picbutler-route-tester-inputs {
         grid-template-columns: 1fr;
     }
 }
