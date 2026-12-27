@@ -15,16 +15,20 @@ export function showMenuAt(menu: Menu, anchor: HTMLElement | MouseEvent): void {
 export interface FileMenuHandlers {
 	quickLook: () => void;
 	openInTab: () => void;
+	insertLink: () => void;
 	copyLink: () => void;
 	toggleSelect: () => void;
 	isSelected: boolean;
 	deleteFile: () => void;
+	referencingNotes: string[];
+	openNote: (notePath: string) => void;
 }
 
 export function showFileMenu(anchor: HTMLElement | MouseEvent, h: FileMenuHandlers): void {
 	const menu = new Menu();
 	menu.addItem((item) => item.setTitle("Quick look").setIcon("eye").onClick(h.quickLook));
 	menu.addItem((item) => item.setTitle("Open in new tab").setIcon("external-link").onClick(h.openInTab));
+	menu.addItem((item) => item.setTitle("Insert into active note").setIcon("file-input").onClick(h.insertLink));
 	menu.addItem((item) => item.setTitle("Copy Markdown link").setIcon("link").onClick(h.copyLink));
 	menu.addItem((item) =>
 		item
@@ -32,6 +36,30 @@ export function showFileMenu(anchor: HTMLElement | MouseEvent, h: FileMenuHandle
 			.setIcon(h.isSelected ? "square" : "check-square")
 			.onClick(h.toggleSelect)
 	);
+	menu.addSeparator();
+	if (h.referencingNotes.length === 0) {
+		menu.addItem((item) =>
+			item.setTitle("Not referenced in any note").setIcon("unlink").setDisabled(true)
+		);
+	} else {
+		const maxNotes = 5;
+		for (const notePath of h.referencingNotes.slice(0, maxNotes)) {
+			const noteName = notePath.replace(/\.md$/i, "").split("/").pop() ?? notePath;
+			menu.addItem((item) =>
+				item
+					.setTitle(`Open note: ${noteName}`)
+					.setIcon("file-text")
+					.onClick(() => h.openNote(notePath))
+			);
+		}
+		if (h.referencingNotes.length > maxNotes) {
+			menu.addItem((item) =>
+				item
+					.setTitle(`+${h.referencingNotes.length - maxNotes} more referencing note(s)`)
+					.setDisabled(true)
+			);
+		}
+	}
 	menu.addSeparator();
 	menu.addItem((item) =>
 		item.setTitle("Delete").setIcon("trash-2").setWarning(true).onClick(h.deleteFile)
