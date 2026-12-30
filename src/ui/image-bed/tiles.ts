@@ -19,7 +19,6 @@ export function detachedDiv(info: Parameters<DocumentFragment["createDiv"]>[0]):
 /** Renders an image (lazy) or a type icon + extension into a thumbnail container. */
 export function renderThumb(app: App, container: HTMLElement, file: TFile): void {
 	if (getMediaKind(file.extension) === "image") {
-		container.addClass("picbutler-checkerboard");
 		const img = container.createEl("img", {
 			attr: { loading: "lazy", alt: file.name, draggable: "false" },
 		});
@@ -88,9 +87,8 @@ export function getStackTileSignature(stack: ImageBedStack): string {
 }
 
 export function getStackMetaText(stack: ImageBedStack): string {
-	const base = `${stack.files.length} files · ${formatFileSize(stack.totalSize)}`;
 	return stack.visibleFiles.length === stack.files.length
-		? base
+		? formatFileSize(stack.totalSize)
 		: `${stack.visibleFiles.length} of ${stack.files.length} match`;
 }
 
@@ -116,9 +114,7 @@ export function createStackTile(app: App, stack: ImageBedStack): HTMLElement {
 	for (const file of coverFiles) {
 		renderThumb(app, cover.createDiv({ cls: "picbutler-cover-cell" }), file);
 	}
-	const badge = cover.createDiv({ cls: "picbutler-stack-badge" });
-	setIcon(badge.createSpan(), "layers");
-	badge.createSpan({ text: String(stack.files.length) });
+	cover.createDiv({ cls: "picbutler-stack-badge", text: String(stack.files.length) });
 
 	createCheck(tile, `Select all files in ${stack.label}`);
 	const open = tile.createDiv({

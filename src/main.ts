@@ -4,6 +4,7 @@ import { openDuplicatesModal, openStatisticsModal } from "./ui/image-bed/file-ac
 import { ImageBedView } from "./ui/image-bed/view";
 import { DEFAULT_SETTINGS, PicButlerSettings, PicButlerSettingTab } from "./settings";
 import { normalizeBrowserPrefs } from "./ui/image-bed/prefs";
+import { PICBUTLER_ICON_ID, registerPicButlerIcons } from "./utils/icons";
 import { Logger } from "./utils/logger";
 import { FileOrganizer } from "./utils/organizer";
 import {
@@ -45,6 +46,7 @@ export default class PicButlerPlugin extends Plugin {
 	}
 
 	async onload(): Promise<void> {
+		registerPicButlerIcons();
 		await this.loadSettings();
 		this.updateExtensionsSet();
 		this.organizer = new FileOrganizer(this.app, this);
@@ -203,7 +205,7 @@ export default class PicButlerPlugin extends Plugin {
 
 					menu.addItem((item) => {
 						item.setTitle("Organize file")
-						.setIcon("image-plus")
+						.setIcon("folder-input")
 						.onClick(() => {
 							const activeView = this.app.workspace.getActiveViewOfType(MarkdownView);
 							void this.organizer.organizeFile(file, activeView?.file, activeView?.editor);
@@ -224,7 +226,7 @@ export default class PicButlerPlugin extends Plugin {
 
 					menu.addItem((item) => {
 						item.setTitle(`Organize ${mediaFiles.length} files with PicButler`)
-						.setIcon("image-plus")
+						.setIcon("folder-input")
 						.onClick(() => {
 							void this.organizeFilesFromMenu(mediaFiles);
 						});
@@ -338,7 +340,7 @@ export default class PicButlerPlugin extends Plugin {
 	refreshRibbonIcon(): void {
 		if (this.settings.enableGui) {
 			if (!this.ribbonIconEl) {
-				this.ribbonIconEl = this.addRibbonIcon("image-plus", "Open image bed", () => {
+				this.ribbonIconEl = this.addRibbonIcon(PICBUTLER_ICON_ID, "Open image bed", () => {
 					void this.activateView();
 				});
 			}

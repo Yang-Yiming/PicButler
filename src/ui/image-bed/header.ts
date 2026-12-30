@@ -12,6 +12,12 @@ export interface HeaderHandlers {
 	onFilter: (filter: MediaFilter) => void;
 }
 
+export interface AvailableMediaTypes {
+	images: boolean;
+	av: boolean;
+	documents: boolean;
+}
+
 export interface HeaderState {
 	imageBedName: string;
 	imageBedPath: string;
@@ -20,8 +26,9 @@ export interface HeaderState {
 	sortBy: MediaSortBy;
 	filter: MediaFilter;
 	unusedCount: number;
+	availableTypes: AvailableMediaTypes;
 	selecting: boolean;
-	stats: string;
+	compactSummary: string;
 }
 
 const FILTER_OPTIONS: Array<{ value: MediaFilter; label: string }> = [
@@ -139,7 +146,9 @@ export function createHeader(parent: HTMLElement, handlers: HeaderHandlers): Hea
 	const moreButton = iconButton(tools, "more-horizontal", "More options");
 	onActivate(moreButton, () => handlers.onMoreMenu(moreButton));
 
-	const filterRow = header.createDiv({
+	// Second slim bar: dynamic filter chips (or quiet summary when no filters apply) + sort trigger
+	const subRow = header.createDiv({ cls: "picbutler-header-subrow" });
+	const filterRow = subRow.createDiv({
 		cls: "picbutler-filter-row",
 		attr: { role: "tablist", "aria-label": "Filter media" },
 	});
@@ -154,10 +163,9 @@ export function createHeader(parent: HTMLElement, handlers: HeaderHandlers): Hea
 		onActivate(chip, () => handlers.onFilter(value));
 		filterChips.set(value, { el: chip, countEl });
 	}
+	const compactSummaryEl = subRow.createDiv({ cls: "picbutler-header-summary is-hidden" });
 
-	const metaRow = header.createDiv({ cls: "picbutler-header-meta" });
-	const stats = metaRow.createDiv({ cls: "picbutler-header-stats" });
-	const sortButton = metaRow.createDiv({
+	const sortButton = subRow.createDiv({
 		cls: "picbutler-sort-pill",
 		attr: { role: "button", tabindex: "0", "aria-haspopup": "menu", "aria-label": "Change sort order" },
 	});
@@ -181,11 +189,38 @@ export function createHeader(parent: HTMLElement, handlers: HeaderHandlers): Hea
 			}
 			selectButton.toggleClass("is-active", state.selecting);
 			selectButton.setAttribute("aria-pressed", String(state.selecting));
-			stats.setText(state.stats);
+
 			const sortText = SORT_LABELS[state.sortBy];
 			sortLabel.setText(sortText);
 			sortButton.setAttribute("aria-label", `Sorted by ${sortText.toLowerCase()}. Change sort order`);
+
+			const typeCount =
+				Number(state.availableTypes.images) +
+				Number(state.availableTypes.av) +
+				Number(state.availableTypes.documents);
+			const showTypeChips = typeCount >= 2;
+			const showUnusedChip = state.unusedCount > 0 || state.filter === "unused";
+			const hasAnyFilter = showTypeChips || showUnusedChip || state.filter !== "all";
+
+			filterRow.toggleClass("is-hidden", !hasAnyFilter);
+			compactSummaryEl.toggleClass("is-hidden", hasAnyFilter);
+			compactSummaryEl.setText(state.compactSummary);
+
 			for (const [value, { el, countEl }] of filterChips) {
+				let visible = false;
+				if (value === "all") {
+					visible = hasAnyFilter;
+				} else if (value === "unused") {
+					visible = showUnusedChip;
+				} else if (value === "images") {
+					visible = (showTypeChips && state.availableTypes.images) || state.filter === "images";
+				} else if (value === "av") {
+					visible = (showTypeChips && state.availableTypes.av) || state.filter === "av";
+				} else if (value === "documents") {
+					visible = (showTypeChips && state.availableTypes.documents) || state.filter === "documents";
+				}
+
+				el.toggleClass("is-hidden", !visible);
 				const active = value === state.filter;
 				el.toggleClass("is-active", active);
 				el.setAttribute("aria-selected", String(active));

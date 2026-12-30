@@ -108,7 +108,6 @@ export function showStackMenu(anchor: HTMLElement | MouseEvent, h: StackMenuHand
 
 export interface MoreMenuHandlers {
 	refresh: () => void;
-	setSortBy: (value: MediaSortBy) => void;
 	setTileSize: (value: TileSize) => void;
 	setThumbnailFit: (value: ThumbnailFit) => void;
 	showStatistics: () => void;
@@ -134,12 +133,6 @@ const FIT_OPTIONS: Array<[ThumbnailFit, string]> = [
 export function showMoreMenu(anchor: HTMLElement, prefs: BrowserPrefs, h: MoreMenuHandlers): void {
 	const menu = new Menu();
 	menu.addItem((item) => item.setTitle("Refresh").setIcon("refresh-cw").onClick(h.refresh));
-	menu.addSeparator();
-	for (const [value, label] of SORT_OPTIONS) {
-		menu.addItem((item) =>
-			item.setTitle(label).setChecked(prefs.sortBy === value).onClick(() => h.setSortBy(value))
-		);
-	}
 	menu.addSeparator();
 	for (const [value, label] of SIZE_OPTIONS) {
 		menu.addItem((item) =>

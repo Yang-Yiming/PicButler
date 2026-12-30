@@ -2,6 +2,7 @@ import { debounce, ItemView, normalizePath, Notice, TAbstractFile, TFile, TFolde
 import type PicButlerPlugin from "../../main";
 import { VIEW_TYPE_IMAGE_BED } from "../../main";
 import { ensureFolderExists } from "../../utils/file-utils";
+import { PICBUTLER_ICON_ID } from "../../utils/icons";
 import { buildSyncBacklinkIndex, collectVaultBacklinks } from "../../utils/references";
 import { getConfiguredImageBedPaths, getNestedChildBedPaths } from "../../utils/routing";
 import {
@@ -24,7 +25,7 @@ import {
 	previewAndClearUnusedFiles,
 	revealInSystemExplorer,
 } from "./file-actions";
-import { createHeader, HeaderController } from "./header";
+import { AvailableMediaTypes, createHeader, HeaderController } from "./header";
 import { listImageBeds, resolveImageBed } from "./imagebeds";
 import { initRovingFocus, moveGridFocus, setRovingTile } from "./focus";
 import { getScrubIndex } from "./layout";
@@ -33,6 +34,7 @@ import {
 	formatDate,
 	formatFileSize,
 	getLatestMtime,
+	getMediaKind,
 	getStackPreviewFiles,
 	groupImageBedFiles,
 	ImageBedStack,
@@ -70,6 +72,8 @@ interface CachedTile {
 }
 
 const WHEEL_ZOOM_THRESHOLD = 60;
+const SCRUB_INTENT_MS = 220;
+const NARROW_SIDEBAR_BREAKPOINT = 420;
 
 export class ImageBedView extends ItemView {
 	private plugin: PicButlerPlugin;
@@ -88,6 +92,8 @@ export class ImageBedView extends ItemView {
 	private pageEl: HTMLElement | null = null;
 	private selectionHost: HTMLElement | null = null;
 	private statsText = "";
+	private compactSummary = "";
+	private availableTypes: AvailableMediaTypes = { images: false, av: false, documents: false };
 
 	private fileTiles = new Map<string, CachedTile>();
 	private stackTiles = new Map<string, CachedTile>();
@@ -104,6 +110,9 @@ export class ImageBedView extends ItemView {
 	private resizeObserver: ResizeObserver | null = null;
 	private lastPointerType = "mouse";
 	private scrubTile: HTMLElement | null = null;
+	private scrubPendingTile: HTMLElement | null = null;
+	private scrubIntentTimer: number | null = null;
+	private scrubPointerX = 0;
 	private wheelAccumulator = 0;
 	private savePrefs = debounce(() => void this.plugin.saveSettings(false), 400, true);
 
@@ -125,7 +134,7 @@ export class ImageBedView extends ItemView {
 	}
 
 	getIcon(): string {
-		return "image-plus";
+		return PICBUTLER_ICON_ID;
 	}
 
 	private get prefs(): BrowserPrefs {
@@ -193,6 +202,7 @@ export class ImageBedView extends ItemView {
 		if (this.backlinkScanTimer !== null) {
 			window.clearTimeout(this.backlinkScanTimer);
 		}
+		this.clearScrubTimer();
 		this.backlinkScanGeneration++;
 		this.resizeObserver?.disconnect();
 		this.panel.close(false);
@@ -300,12 +310,12 @@ export class ImageBedView extends ItemView {
 			: null;
 
 		this.panel.close(false);
+		this.endScrub();
 		page.empty();
 		this.scopes = new Map();
 		this.stacks.clear();
 		this.stackGrid = null;
 		this.pageFiles = [];
-		this.scrubTile = null;
 
 		this.renderPage(page);
 
@@ -322,6 +332,8 @@ export class ImageBedView extends ItemView {
 		const folder = this.app.vault.getAbstractFileByPath(bed.path);
 		if (!(folder instanceof TFolder)) {
 			this.statsText = "Folder not found";
+			this.compactSummary = "Folder not found";
+			this.availableTypes = { images: false, av: false, documents: false };
 			renderEmpty(page, `The folder “${bed.path}” does not exist yet.`, "folder-x", [
 				{
 					label: "Create folder",
@@ -350,6 +362,7 @@ export class ImageBedView extends ItemView {
 		this.currentBedFiles = allFiles;
 		this.pruneTileCache(allFiles);
 		this.unusedCount = countUnusedFiles(allFiles, this.backlinks);
+		this.availableTypes = this.computeAvailableTypes(allFiles);
 
 		const filterMatched = allFiles.filter((file) =>
 			matchesMediaFilter(file, this.filter, this.backlinks)
@@ -359,6 +372,7 @@ export class ImageBedView extends ItemView {
 			? filterMatched.filter((file) => file.path.toLowerCase().includes(query))
 			: filterMatched;
 		this.statsText = this.getStatsText(allFiles, filtered);
+		this.compactSummary = this.getCompactSummary(allFiles, filtered);
 
 		if (allFiles.length === 0) {
 			this.detail = null;
@@ -414,6 +428,7 @@ export class ImageBedView extends ItemView {
 		this.pageFiles = filtered;
 		if (this.prefs.viewMode === "files") {
 			this.scopes = renderFilesPage(page, filtered, deps);
+			this.renderFooter(page);
 			return;
 		}
 
@@ -421,12 +436,55 @@ export class ImageBedView extends ItemView {
 		this.scopes = result.scopes;
 		this.stackGrid = result.stackGrid;
 		const openStack = this.openStackId ? this.stacks.get(this.openStackId) : undefined;
-		if (openStack && this.stackGrid) {
+		if (openStack && this.stackGrid && !this.isNarrowView()) {
 			this.panel.mount(this.stackGrid, openStack, false);
 			this.scopes.set(PANEL_SCOPE, this.panel.visibleFiles);
 		} else {
 			this.openStackId = null;
 		}
+		this.renderFooter(page);
+	}
+
+	private renderFooter(page: HTMLElement): void {
+		if (!this.statsText) {
+			return;
+		}
+		page.createDiv({ cls: "picbutler-page-footer", text: this.statsText });
+	}
+
+	private isNarrowView(): boolean {
+		return this.contentEl.clientWidth > 0 && this.contentEl.clientWidth < NARROW_SIDEBAR_BREAKPOINT;
+	}
+
+	private computeAvailableTypes(files: readonly TFile[]): AvailableMediaTypes {
+		let images = false;
+		let av = false;
+		let documents = false;
+		for (const file of files) {
+			const kind = getMediaKind(file.extension);
+			if (kind === "image") {
+				images = true;
+			} else if (kind === "video" || kind === "audio") {
+				av = true;
+			} else {
+				documents = true;
+			}
+			if (images && av && documents) {
+				break;
+			}
+		}
+		return { images, av, documents };
+	}
+
+	private getCompactSummary(allFiles: TFile[], filtered: TFile[]): string {
+		if (allFiles.length === 0) {
+			return "No media";
+		}
+		if (this.query.trim() || this.filter !== "all") {
+			return `${filtered.length} of ${allFiles.length} match`;
+		}
+		const totalSize = allFiles.reduce((sum, file) => sum + file.stat.size, 0);
+		return `${allFiles.length} file${allFiles.length === 1 ? "" : "s"} · ${formatFileSize(totalSize)}`;
 	}
 
 	private pageDeps(): PageDeps {
@@ -568,6 +626,10 @@ export class ImageBedView extends ItemView {
 	}
 
 	private toggleStackPanel(stackId: string): void {
+		if (this.isNarrowView()) {
+			this.openDetail(stackId);
+			return;
+		}
 		if (this.openStackId === stackId) {
 			this.closePanel(true, false);
 			return;
@@ -609,7 +671,7 @@ export class ImageBedView extends ItemView {
 			return;
 		}
 		this.detail = null;
-		this.openStackId = detail.stackId;
+		this.openStackId = this.isNarrowView() ? null : detail.stackId;
 		this.refresh();
 		this.contentEl.scrollTop = detail.returnScrollTop;
 		this.stackTiles.get(detail.stackId)?.el.focus({ preventScroll: true });
@@ -683,8 +745,9 @@ export class ImageBedView extends ItemView {
 			sortBy: this.prefs.sortBy,
 			filter: this.filter,
 			unusedCount: this.unusedCount,
+			availableTypes: this.availableTypes,
 			selecting: active,
-			stats: this.statsText,
+			compactSummary: this.compactSummary,
 		});
 	}
 
@@ -825,7 +888,6 @@ export class ImageBedView extends ItemView {
 		};
 		showMoreMenu(anchor, this.prefs, {
 			refresh: onDataChanged,
-			setSortBy: (sortBy) => this.updatePrefs({ sortBy }, true),
 			setTileSize: (tileSize) => this.updatePrefs({ tileSize }, false),
 			setThumbnailFit: (thumbnailFit) => this.updatePrefs({ thumbnailFit }, false),
 			showStatistics: () => void openStatisticsModal(this.plugin, currentBedPath, onDataChanged),
@@ -999,16 +1061,54 @@ export class ImageBedView extends ItemView {
 			this.endScrub();
 			return;
 		}
-		if (this.scrubTile && this.scrubTile !== tile) {
-			this.endScrub();
+
+		this.scrubPointerX = event.clientX;
+		if (this.scrubTile === tile) {
+			const files = getStackPreviewFiles(stack);
+			const rect = cover.getBoundingClientRect();
+			setStackScrub(this.app, tile, files, getScrubIndex(event.clientX - rect.left, rect.width, files.length));
+			return;
 		}
-		const files = getStackPreviewFiles(stack);
-		const rect = cover.getBoundingClientRect();
-		this.scrubTile = tile;
-		setStackScrub(this.app, tile, files, getScrubIndex(event.clientX - rect.left, rect.width, files.length));
+
+		if (this.scrubPendingTile === tile) {
+			return;
+		}
+
+		this.endScrub();
+		this.scrubPendingTile = tile;
+		this.scrubIntentTimer = window.setTimeout(() => {
+			this.scrubIntentTimer = null;
+			if (this.scrubPendingTile !== tile || !tile.isConnected) {
+				return;
+			}
+			const currentStack = tile.dataset.stackId !== undefined ? this.stacks.get(tile.dataset.stackId) : undefined;
+			const currentCover = tile.querySelector<HTMLElement>(".picbutler-stack-cover");
+			if (!currentStack || !currentCover) {
+				return;
+			}
+			this.scrubPendingTile = null;
+			this.scrubTile = tile;
+			const files = getStackPreviewFiles(currentStack);
+			const rect = currentCover.getBoundingClientRect();
+			setStackScrub(
+				this.app,
+				tile,
+				files,
+				getScrubIndex(this.scrubPointerX - rect.left, rect.width, files.length)
+			);
+		}, SCRUB_INTENT_MS);
+	}
+
+	private clearScrubTimer(): void {
+		if (this.scrubIntentTimer !== null) {
+			window.clearTimeout(this.scrubIntentTimer);
+			this.scrubIntentTimer = null;
+		}
+		this.scrubPendingTile = null;
 	}
 
 	private endScrub(): void {
+		this.clearScrubTimer();
 		if (this.scrubTile) {
 			setStackScrub(this.app, this.scrubTile, [], null);
 			this.scrubTile = null;

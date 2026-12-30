@@ -117,7 +117,6 @@ export class PreviewModal extends Modal {
 
 			const thumb = li.createDiv({ cls: "picbutler-preview-thumb" });
 			if (getMediaKind(item.file.extension) === "image") {
-				thumb.addClass("picbutler-checkerboard");
 				const img = thumb.createEl("img", {
 					attr: { loading: "lazy", alt: item.file.name },
 				});
