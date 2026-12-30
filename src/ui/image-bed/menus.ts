@@ -17,6 +17,9 @@ export interface FileMenuHandlers {
 	openInTab: () => void;
 	insertLink: () => void;
 	copyLink: () => void;
+	renameFile: () => void;
+	revealInExplorer?: () => void;
+	moveTargets: Array<{ name: string; onMove: () => void }>;
 	toggleSelect: () => void;
 	isSelected: boolean;
 	deleteFile: () => void;
@@ -30,6 +33,19 @@ export function showFileMenu(anchor: HTMLElement | MouseEvent, h: FileMenuHandle
 	menu.addItem((item) => item.setTitle("Open in new tab").setIcon("external-link").onClick(h.openInTab));
 	menu.addItem((item) => item.setTitle("Insert into active note").setIcon("file-input").onClick(h.insertLink));
 	menu.addItem((item) => item.setTitle("Copy Markdown link").setIcon("link").onClick(h.copyLink));
+	menu.addSeparator();
+	menu.addItem((item) => item.setTitle("Rename…").setIcon("pencil").onClick(h.renameFile));
+	for (const target of h.moveTargets) {
+		menu.addItem((item) =>
+			item.setTitle(`Move to ${target.name}`).setIcon("folder-input").onClick(target.onMove)
+		);
+	}
+	if (h.revealInExplorer) {
+		const reveal = h.revealInExplorer;
+		menu.addItem((item) =>
+			item.setTitle("Show in system explorer").setIcon("folder-open").onClick(reveal)
+		);
+	}
 	menu.addItem((item) =>
 		item
 			.setTitle(h.isSelected ? "Deselect" : "Select")
@@ -44,11 +60,11 @@ export function showFileMenu(anchor: HTMLElement | MouseEvent, h: FileMenuHandle
 	} else {
 		const maxNotes = 5;
 		for (const notePath of h.referencingNotes.slice(0, maxNotes)) {
-			const noteName = notePath.replace(/\.md$/i, "").split("/").pop() ?? notePath;
+			const noteName = notePath.replace(/\.(md|canvas)$/i, "").split("/").pop() ?? notePath;
 			menu.addItem((item) =>
 				item
-					.setTitle(`Open note: ${noteName}`)
-					.setIcon("file-text")
+					.setTitle(`Open: ${noteName}`)
+					.setIcon(notePath.toLowerCase().endsWith(".canvas") ? "layout-dashboard" : "file-text")
 					.onClick(() => h.openNote(notePath))
 			);
 		}
@@ -95,6 +111,8 @@ export interface MoreMenuHandlers {
 	setSortBy: (value: MediaSortBy) => void;
 	setTileSize: (value: TileSize) => void;
 	setThumbnailFit: (value: ThumbnailFit) => void;
+	showStatistics: () => void;
+	findDuplicates: () => void;
 	clearUnused: () => void;
 }
 
@@ -138,6 +156,8 @@ export function showMoreMenu(anchor: HTMLElement, prefs: BrowserPrefs, h: MoreMe
 		);
 	}
 	menu.addSeparator();
+	menu.addItem((item) => item.setTitle("Statistics…").setIcon("bar-chart-2").onClick(h.showStatistics));
+	menu.addItem((item) => item.setTitle("Find duplicates…").setIcon("copy").onClick(h.findDuplicates));
 	menu.addItem((item) =>
 		item.setTitle("Clear unused files…").setIcon("trash-2").setWarning(true).onClick(h.clearUnused)
 	);

@@ -296,7 +296,6 @@ function renderSubImageBedBasics(
 		value: subImageBed.path,
 	});
 	const pathError = pathField.createDiv({ cls: "picbutler-field-error is-hidden" });
-	new FolderSuggest(app, pathInput);
 
 	const commitPath = async (): Promise<void> => {
 		const raw = pathInput.value.trim();
@@ -315,6 +314,7 @@ function renderSubImageBedBasics(
 		await plugin.saveSettings();
 		onSettingsMutated();
 	};
+	new FolderSuggest(app, pathInput, () => void commitPath());
 	pathInput.addEventListener("input", () => {
 		pathError.addClass("is-hidden");
 		pathInput.removeClass("is-invalid");

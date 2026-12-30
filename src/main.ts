@@ -1,5 +1,6 @@
 import { MarkdownView, Notice, Plugin, TFile, WorkspaceLeaf } from "obsidian";
 import { PreviewModal } from "./ui/preview-modal";
+import { openDuplicatesModal, openStatisticsModal } from "./ui/image-bed/file-actions";
 import { ImageBedView } from "./ui/image-bed/view";
 import { DEFAULT_SETTINGS, PicButlerSettings, PicButlerSettingTab } from "./settings";
 import { normalizeBrowserPrefs } from "./ui/image-bed/prefs";
@@ -64,6 +65,20 @@ export default class PicButlerPlugin extends Plugin {
 				}
 				if (!checking) {
 					void this.activateView();
+				}
+				return true;
+			},
+		});
+
+		this.addCommand({
+			id: "open-image-bed-sidebar",
+			name: "Open image bed in sidebar",
+			checkCallback: (checking) => {
+				if (!this.settings.enableGui) {
+					return false;
+				}
+				if (!checking) {
+					void this.activateView("sidebar");
 				}
 				return true;
 			},
@@ -168,7 +183,7 @@ export default class PicButlerPlugin extends Plugin {
 			id: "show-statistics",
 			name: "Show image bed statistics",
 			callback: async () => {
-				await this.organizer.showStatistics();
+				await openStatisticsModal(this, undefined, () => this.refreshImageBedViews());
 			},
 		});
 
@@ -176,7 +191,7 @@ export default class PicButlerPlugin extends Plugin {
 			id: "find-duplicates",
 			name: "Find duplicate files in image bed",
 			callback: async () => {
-				await this.organizer.findDuplicates();
+				await openDuplicatesModal(this, undefined, () => this.refreshImageBedViews());
 			},
 		});
 
@@ -336,7 +351,7 @@ export default class PicButlerPlugin extends Plugin {
 		}
 	}
 
-	async activateView(): Promise<void> {
+	async activateView(placement?: "tab" | "sidebar"): Promise<void> {
 		if (!this.settings.enableGui) {
 			return;
 		}
@@ -349,7 +364,10 @@ export default class PicButlerPlugin extends Plugin {
 		if (leaves.length > 0) {
 			const existingLeaf = leaves[0];
 			if (existingLeaf) {
-				if (existingLeaf.getRoot() !== workspace.rootSplit) {
+				const isInRoot = existingLeaf.getRoot() === workspace.rootSplit;
+				if (placement === "sidebar" && isInRoot) {
+					existingLeaf.detach();
+				} else if (placement === "tab" && !isInRoot) {
 					existingLeaf.detach();
 				} else {
 					leaf = existingLeaf;
@@ -358,7 +376,10 @@ export default class PicButlerPlugin extends Plugin {
 		}
 
 		if (!leaf) {
-			leaf = workspace.getLeaf(true);
+			leaf = placement === "sidebar" ? workspace.getRightLeaf(false) : workspace.getLeaf(true);
+			if (!leaf) {
+				leaf = workspace.getLeaf(true);
+			}
 			await leaf.setViewState({ type: VIEW_TYPE_IMAGE_BED, active: true });
 		}
 

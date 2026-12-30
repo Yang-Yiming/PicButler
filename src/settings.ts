@@ -97,7 +97,6 @@ export class PicButlerSettingTab extends PluginSettingTab {
 			.setDesc("Main folder where media files are stored. Files that do not match a sub-imagebed route here.");
 		const imageBedError = createInlineError(imageBedSetting);
 		imageBedSetting.addText((text) => {
-			new FolderSuggest(this.app, text.inputEl);
 			text.setPlaceholder("For example: picbutler").setValue(this.plugin.settings.imageBedPath);
 
 			text.inputEl.addEventListener("input", () => {
@@ -124,6 +123,8 @@ export class PicButlerSettingTab extends PluginSettingTab {
 				notifyRoutingChanged();
 			};
 
+			new FolderSuggest(this.app, text.inputEl, () => void commit());
+
 			text.inputEl.addEventListener("blur", () => void commit());
 			text.inputEl.addEventListener("keydown", (event) => {
 				if (event.key === "Enter") {
@@ -135,7 +136,8 @@ export class PicButlerSettingTab extends PluginSettingTab {
 
 		const namingSetting = new Setting(containerEl)
 			.setName("Naming rule")
-			.setDesc("Rename files with / for subfolders. Placeholders: {{date}}, {{time}}, {{originalname}}, {{notename}}, {{rand}}.");
+			.setDesc("Rename files with / for subfolders. Click a placeholder below to insert it.");
+		const placeholderRow = namingSetting.descEl.createDiv({ cls: "picbutler-placeholder-chips" });
 		const previewLine = namingSetting.descEl.createDiv({ cls: "picbutler-naming-preview" });
 		previewLine.createSpan({ text: "Preview: ", cls: "picbutler-naming-preview-label" });
 		namingPreviewCode = previewLine.createEl("code", { cls: "picbutler-naming-preview-code" });
@@ -167,6 +169,30 @@ export class PicButlerSettingTab extends PluginSettingTab {
 				await this.plugin.saveSettings();
 			};
 
+			const placeholders = ["{{date}}", "{{time}}", "{{originalname}}", "{{notename}}", "{{rand}}"];
+			for (const token of placeholders) {
+				const chip = placeholderRow.createEl("button", {
+					cls: "picbutler-placeholder-chip",
+					text: token,
+					attr: { type: "button", title: `Insert ${token}` },
+				});
+				chip.addEventListener("mousedown", (event) => {
+					event.preventDefault();
+				});
+				chip.addEventListener("click", () => {
+					const input = text.inputEl;
+					const start = input.selectionStart ?? input.value.length;
+					const end = input.selectionEnd ?? input.value.length;
+					const nextVal = `${input.value.slice(0, start)}${token}${input.value.slice(end)}`;
+					text.setValue(nextVal);
+					input.focus();
+					const caret = start + token.length;
+					input.setSelectionRange(caret, caret);
+					updateNamingPreview(nextVal);
+					void commit();
+				});
+			}
+
 			text.inputEl.addEventListener("blur", () => void commit());
 			text.inputEl.addEventListener("keydown", (event) => {
 				if (event.key === "Enter") {
@@ -178,7 +204,10 @@ export class PicButlerSettingTab extends PluginSettingTab {
 		updateNamingPreview();
 
 		// 2. Routing & sub-imagebeds
-		new Setting(containerEl).setName("Routing & sub-imagebeds").setHeading();
+		new Setting(containerEl)
+			.setName("Routing & sub-imagebeds")
+			.setDesc("Evaluation order: protected patterns → sub-imagebeds (top to bottom) → advanced rules → main image bed.")
+			.setHeading();
 
 		renderSubImageBedsSection(containerEl, {
 			app: this.app,
@@ -193,9 +222,9 @@ export class PicButlerSettingTab extends PluginSettingTab {
 		new Setting(containerEl).setName("Automation & media").setHeading();
 
 		new Setting(containerEl)
-			.setName("Move pasted images automatically")
+			.setName("Move pasted or dropped images automatically")
 			.setDesc(
-				"Automatically move files pasted into the active note. To move existing linked attachments, run the 'organize all attachments in current note' command."
+				"Automatically move files pasted or dropped into the active note. To move existing linked attachments, run the 'organize all attachments in current note' command."
 			)
 			.addToggle((toggle) =>
 				toggle.setValue(this.plugin.settings.autoProcessPasted).onChange(async (value) => {
@@ -313,7 +342,7 @@ export class PicButlerSettingTab extends PluginSettingTab {
 
 		new Setting(containerEl)
 			.setName("Enable GUI")
-			.setDesc("Show the image bed view in the sidebar.")
+			.setDesc("Show the image bed browser view and ribbon button.")
 			.addToggle((toggle) =>
 				toggle.setValue(this.plugin.settings.enableGui).onChange(async (value) => {
 					this.plugin.settings.enableGui = value;

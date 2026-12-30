@@ -11,12 +11,18 @@ import {
 	MediaFilter,
 } from "./backlinks";
 import {
+	canRevealInSystemExplorer,
 	confirmTrashFiles,
 	copyMarkdownLinks,
 	insertMarkdownLinks,
+	moveFilesToImageBed,
+	openDuplicatesModal,
 	openInNewTab,
 	openNoteByPath,
+	openRenameModal,
+	openStatisticsModal,
 	previewAndClearUnusedFiles,
+	revealInSystemExplorer,
 } from "./file-actions";
 import { createHeader, HeaderController } from "./header";
 import { listImageBeds, resolveImageBed } from "./imagebeds";
@@ -714,7 +720,7 @@ export class ImageBedView extends ItemView {
 		if (files.length === 0) {
 			return false;
 		}
-		const deleted = await confirmTrashFiles(this.plugin, files);
+		const deleted = await confirmTrashFiles(this.plugin, files, this.backlinks);
 		if (deleted) {
 			const next = new Set(this.selected);
 			for (const file of files) {
@@ -756,11 +762,35 @@ export class ImageBedView extends ItemView {
 		if (!file) {
 			return;
 		}
+		const currentBed = resolveImageBed(this.plugin.settings, this.bedId);
+		const moveTargets = listImageBeds(this.plugin.settings)
+			.filter((bed) => bed.id !== currentBed.id && bed.path !== currentBed.path)
+			.map((bed) => ({
+				name: bed.name,
+				onMove: () => {
+					void moveFilesToImageBed(this.plugin, [file], bed.path, bed.name).then((moved) => {
+						if (moved > 0) {
+							this.refresh();
+							this.scheduleBacklinkScan(true);
+						}
+					});
+				},
+			}));
+
 		showFileMenu(anchor, {
 			quickLook: () => this.quickLook(tile),
 			openInTab: () => openInNewTab(this.app, file),
 			insertLink: () => void insertMarkdownLinks(this.app, [file]),
 			copyLink: () => void copyMarkdownLinks(this.app, [file]),
+			renameFile: () =>
+				openRenameModal(this.plugin, file, () => {
+					this.refresh();
+					this.scheduleBacklinkScan(true);
+				}),
+			revealInExplorer: canRevealInSystemExplorer(this.app)
+				? () => revealInSystemExplorer(this.app, file)
+				: undefined,
+			moveTargets,
 			isSelected: this.selected.has(file.path),
 			toggleSelect: () => {
 				const ordered = this.getScopeFiles(tile).map((item) => item.path);
@@ -788,17 +818,19 @@ export class ImageBedView extends ItemView {
 	}
 
 	private openMoreMenu(anchor: HTMLElement): void {
+		const currentBedPath = resolveImageBed(this.plugin.settings, this.bedId).path;
+		const onDataChanged = (): void => {
+			this.refresh();
+			this.scheduleBacklinkScan(true);
+		};
 		showMoreMenu(anchor, this.prefs, {
-			refresh: () => this.refresh(),
+			refresh: onDataChanged,
 			setSortBy: (sortBy) => this.updatePrefs({ sortBy }, true),
 			setTileSize: (tileSize) => this.updatePrefs({ tileSize }, false),
 			setThumbnailFit: (thumbnailFit) => this.updatePrefs({ thumbnailFit }, false),
-			clearUnused: () =>
-				void previewAndClearUnusedFiles(
-					this.plugin,
-					resolveImageBed(this.plugin.settings, this.bedId).path,
-					() => this.refresh()
-				),
+			showStatistics: () => void openStatisticsModal(this.plugin, currentBedPath, onDataChanged),
+			findDuplicates: () => void openDuplicatesModal(this.plugin, currentBedPath, onDataChanged),
+			clearUnused: () => void previewAndClearUnusedFiles(this.plugin, currentBedPath, onDataChanged),
 		});
 	}
 
