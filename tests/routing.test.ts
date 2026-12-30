@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { TFile } from "./mocks";
 import {
+	getConfiguredImageBedPaths,
 	getManagedImageBedPaths,
+	getNestedChildBedPaths,
 	isManagedImageBedPath,
 	parseRouteRules,
 	resolveRouteDecision,
@@ -149,5 +151,21 @@ describe("routing", () => {
 			imageBedPath: "PicButler",
 			source: "default",
 		});
+	});
+
+	it("computes configured bed paths and isolates nested child beds", () => {
+		const beds = getConfiguredImageBedPaths({
+			imageBedPath: "PicButler",
+			subImageBeds: [
+				{ path: "PicButler/Papers", enabled: true },
+				{ path: "PicButler/Disabled", enabled: false },
+				{ path: "External/_assets", enabled: true },
+			],
+		});
+
+		expect(beds).toEqual(["PicButler", "PicButler/Papers", "External/_assets"]);
+		expect(getNestedChildBedPaths("PicButler", beds)).toEqual(["PicButler/Papers"]);
+		expect(getNestedChildBedPaths("PicButler/Papers", beds)).toEqual([]);
+		expect(getNestedChildBedPaths("External/_assets", beds)).toEqual([]);
 	});
 });

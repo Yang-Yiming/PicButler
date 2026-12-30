@@ -112,6 +112,35 @@ export function getManagedImageBedPaths(
 	return Array.from(paths);
 }
 
+/**
+ * Returns all configured image bed folder paths (main image bed + enabled sub-imagebeds),
+ * normalized and deduplicated.
+ */
+export function getConfiguredImageBedPaths(
+	settings: Pick<PicButlerSettings, "imageBedPath"> & {
+		subImageBeds?: Array<{ path: string; enabled: boolean }>;
+	}
+): string[] {
+	const paths = new Set<string>([normalizePath(settings.imageBedPath)]);
+	for (const sub of settings.subImageBeds ?? []) {
+		if (sub.enabled && sub.path.trim().length > 0) {
+			paths.add(normalizePath(validateImageBedPath(sub.path)));
+		}
+	}
+	return Array.from(paths);
+}
+
+/**
+ * Returns managed bed paths that live strictly inside `rootPath`, so scanning a parent bed
+ * does not swallow files belonging to a nested sub-imagebed.
+ */
+export function getNestedChildBedPaths(rootPath: string, allBedPaths: readonly string[]): string[] {
+	const normalizedRoot = normalizePath(rootPath);
+	return allBedPaths
+		.map((bedPath) => normalizePath(bedPath))
+		.filter((bedPath) => bedPath !== normalizedRoot && bedPath.startsWith(`${normalizedRoot}/`));
+}
+
 export function isManagedImageBedPath(filePath: string, managedImageBedPaths: string[]): boolean {
 	const normalizedPath = normalizePath(filePath);
 	return managedImageBedPaths.some((managedPath) => {

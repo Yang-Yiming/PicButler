@@ -1,47 +1,59 @@
-import { App, Editor, Notice, normalizePath, TAbstractFile, TFile, TFolder } from "obsidian";
+import { App, Editor, MarkdownView, Notice, normalizePath, TAbstractFile, TFile, TFolder } from "obsidian";
 import PicButlerPlugin from "../main";
 import { applySurgicalUpdate } from "./editor-utils";
 import { ensureFolderExists, getUniquePath, isExtensionAllowed } from "./file-utils";
 import { getAllLinksInText, getBatchUpdatedContent, generateNewName, getUpdatedContent } from "./image-processor";
 import { Logger } from "./logger";
 import { matchesAnyPattern } from "./path-matcher";
+import { collectVaultBacklinks } from "./references";
+import { getConfiguredImageBedPaths, getNestedChildBedPaths } from "./routing";
 
-interface LinkEntry {
-	link: string;
+export interface ReorganizePlanItem {
+	file: TFile;
+	oldPath: string;
+	newPath: string;
+	bedRootPath: string;
+	referencingNotePaths: string[];
 }
 
-interface CachedFileLinks {
-	embeds?: LinkEntry[];
-	links?: LinkEntry[];
+export interface ImageBedStatistics {
+	bedLabel: string;
+	scannedBeds: string[];
+	totalFiles: number;
+	totalSize: number;
+	unusedFiles: TFile[];
+	unusedSize: number;
+	recentCount: number;
+	extensionStats: Array<{ ext: string; count: number; size: number }>;
 }
 
-interface CanvasNode {
-	file?: string;
+export interface DuplicateGroup {
+	hash: string;
+	size: number;
+	files: TFile[];
 }
 
-interface CanvasData {
-	nodes?: CanvasNode[];
-}
-
-interface BacklinksData {
-	data?: Record<string, unknown>;
-}
-
-interface MetadataCacheWithBacklinks {
-	getBacklinksForFile?: (file: TFile) => BacklinksData | Record<string, unknown> | undefined;
+export interface DuplicateScanResult {
+	groups: DuplicateGroup[];
+	skippedLargeFiles: number;
+	totalReclaimableBytes: number;
 }
 
 export class FileOrganizer {
 	app: App;
 	plugin!: PicButlerPlugin;
 	private isOperating = false;
-	private usedFilePathsCache: { data: Set<string>; timestamp: number } | null = null;
+	private backlinksCache: { data: Map<string, string[]>; timestamp: number } | null = null;
 	private static readonly CACHE_TTL_MS = 5000;
 	private static readonly MAX_DUPLICATE_FILE_SIZE = 100 * 1024 * 1024;
 
 	constructor(app: App, plugin: PicButlerPlugin) {
 		this.app = app;
 		this.plugin = plugin;
+	}
+
+	invalidateReferenceCache(): void {
+		this.backlinksCache = null;
 	}
 
 	async organizeFile(
@@ -75,7 +87,7 @@ export class FileOrganizer {
 			return null;
 		}
 
-		const finalPath = getUniquePath(this.app.vault, targetPath, file.extension);
+		const finalPath = getUniquePath(this.app.vault, targetPath, file.extension, undefined, file.path);
 		if (finalPath === file.path) {
 			return null;
 		}
@@ -84,6 +96,7 @@ export class FileOrganizer {
 
 		try {
 			await this.app.fileManager.renameFile(file, finalPath);
+			this.invalidateReferenceCache();
 
 			if (editor && activeNote && !skipEditorUpdate) {
 				try {
@@ -170,6 +183,23 @@ export class FileOrganizer {
 	}
 
 	async updateLinksInNote(note: TFile, oldName: string, oldPath: string, newFile: TFile): Promise<void> {
+		const openView = this.findOpenMarkdownView(note.path);
+		if (openView) {
+			const content = openView.editor.getValue();
+			const newContent = getUpdatedContent(
+				content,
+				oldName,
+				newFile,
+				note,
+				this.app.fileManager.generateMarkdownLink.bind(this.app.fileManager),
+				oldPath
+			);
+			if (content !== newContent) {
+				applySurgicalUpdate(openView.editor, newContent);
+			}
+			return;
+		}
+
 		const content = await this.app.vault.read(note);
 		const newContent = getUpdatedContent(
 			content,
@@ -204,10 +234,54 @@ export class FileOrganizer {
 		}
 	}
 
+	/**
+	 * Deletes an exact user-confirmed list of files and removes any empty folders left behind
+	 * under the affected image bed root(s).
+	 */
+	async trashFilesAndCleanup(files: TFile[], targetImageBedPath?: string): Promise<number> {
+		if (files.length === 0) {
+			return 0;
+		}
+		if (!this.acquireLock()) {
+			return 0;
+		}
+
+		try {
+			let deletedCount = 0;
+			const affectedRoots = new Set<string>();
+			const targetRoots = this.getTargetBedRoots(targetImageBedPath);
+
+			for (const file of files) {
+				const existing = this.app.vault.getAbstractFileByPath(file.path);
+				if (!(existing instanceof TFile)) {
+					continue;
+				}
+				const owningRoot = this.findOwningBedRoot(file.path, targetRoots);
+				await this.trashAbstractFile(existing);
+				deletedCount++;
+				if (owningRoot) {
+					affectedRoots.add(owningRoot);
+				}
+			}
+
+			this.invalidateReferenceCache();
+			for (const rootPath of affectedRoots) {
+				await this.removeEmptyFolders(rootPath, rootPath);
+			}
+
+			if (deletedCount > 0) {
+				new Notice(`PicButler: Deleted ${deletedCount} unused file(s).`);
+			}
+			return deletedCount;
+		} finally {
+			this.releaseLock();
+		}
+	}
+
 	async reorganizeAllFiles(
 		dryRun = false,
 		targetImageBedPath?: string
-	): Promise<{ filesToMove: Array<{ file: TFile; oldPath: string; newPath: string }> } | void> {
+	): Promise<{ filesToMove: ReorganizePlanItem[] } | void> {
 		if (!this.acquireLock()) {
 			return;
 		}
@@ -219,28 +293,214 @@ export class FileOrganizer {
 		}
 	}
 
-	async findDuplicates(targetImageBedPath?: string): Promise<void> {
+	/**
+	 * Applies an already-previewed list of reorganization moves verbatim,
+	 * avoiding re-randomization of {{rand}}/{{time}} placeholders.
+	 */
+	async applyReorganization(items: ReorganizePlanItem[]): Promise<number> {
+		if (items.length === 0) {
+			return 0;
+		}
 		if (!this.acquireLock()) {
-			return;
+			return 0;
 		}
 
 		try {
-			await this.findDuplicatesInternal(targetImageBedPath);
+			let movedCount = 0;
+			const affectedRoots = new Set<string>();
+
+			for (const item of items) {
+				const existing = this.app.vault.getAbstractFileByPath(item.file.path);
+				if (!(existing instanceof TFile)) {
+					continue;
+				}
+				const oldName = existing.name;
+				const oldPath = existing.path;
+				const finalPath = getUniquePath(
+					this.app.vault,
+					item.newPath,
+					existing.extension,
+					undefined,
+					existing.path
+				);
+				if (finalPath === existing.path) {
+					continue;
+				}
+
+				try {
+					const parentDir = finalPath.includes("/")
+						? finalPath.substring(0, finalPath.lastIndexOf("/"))
+						: "";
+					if (parentDir) {
+						await ensureFolderExists(this.app.vault, parentDir);
+					}
+					await this.app.fileManager.renameFile(existing, finalPath);
+					movedCount++;
+					affectedRoots.add(item.bedRootPath);
+
+					for (const notePath of item.referencingNotePaths) {
+						const noteFile = this.app.vault.getAbstractFileByPath(notePath);
+						if (noteFile instanceof TFile && noteFile.extension.toLowerCase() === "md") {
+							await this.updateLinksInNote(noteFile, oldName, oldPath, existing);
+						}
+					}
+				} catch (error) {
+					Logger.error(`Failed to reorganize ${oldPath} to ${finalPath}.`, error);
+					const errorMsg = error instanceof Error ? error.message : String(error);
+					new Notice(`PicButler: Failed to reorganize ${oldName}. ${errorMsg}`, 6000);
+				}
+			}
+
+			this.invalidateReferenceCache();
+			if (movedCount > 0) {
+				for (const rootPath of affectedRoots) {
+					await this.removeEmptyFolders(rootPath, rootPath);
+				}
+				new Notice(`PicButler: Reorganized ${movedCount} file(s).`);
+			} else {
+				new Notice("No files needed reorganizing.");
+			}
+			return movedCount;
 		} finally {
 			this.releaseLock();
 		}
 	}
 
-	async showStatistics(targetImageBedPath?: string): Promise<void> {
+	async collectStatistics(targetImageBedPath?: string): Promise<ImageBedStatistics | null> {
 		if (!this.acquireLock()) {
-			return;
+			return null;
 		}
 
 		try {
-			await this.showStatisticsInternal(targetImageBedPath);
+			return await this.collectStatisticsInternal(targetImageBedPath);
 		} finally {
 			this.releaseLock();
 		}
+	}
+
+	async findDuplicateGroups(targetImageBedPath?: string): Promise<DuplicateScanResult | null> {
+		if (!this.acquireLock()) {
+			return null;
+		}
+
+		try {
+			return await this.findDuplicatesInternal(targetImageBedPath);
+		} finally {
+			this.releaseLock();
+		}
+	}
+
+	/**
+	 * Redirects all Markdown/HTML references from `removeFiles` to `keepFile`,
+	 * then trashes `removeFiles` and cleans up empty folders.
+	 */
+	async mergeDuplicateGroup(keepFile: TFile, removeFiles: TFile[]): Promise<number> {
+		const targets = removeFiles.filter((file) => file.path !== keepFile.path);
+		if (targets.length === 0) {
+			return 0;
+		}
+		if (!this.acquireLock()) {
+			return 0;
+		}
+
+		try {
+			const backlinks = await this.collectVaultBacklinksCached(true);
+			const affectedRoots = new Set<string>();
+			const targetRoots = this.getTargetBedRoots();
+			let removedCount = 0;
+
+			for (const dupFile of targets) {
+				const notePaths = backlinks.get(dupFile.path) ?? [];
+				for (const notePath of notePaths) {
+					const noteFile = this.app.vault.getAbstractFileByPath(notePath);
+					if (noteFile instanceof TFile && noteFile.extension.toLowerCase() === "md") {
+						await this.updateLinksInNote(noteFile, dupFile.name, dupFile.path, keepFile);
+					}
+				}
+				const existing = this.app.vault.getAbstractFileByPath(dupFile.path);
+				if (existing instanceof TFile) {
+					const owningRoot = this.findOwningBedRoot(existing.path, targetRoots);
+					await this.trashAbstractFile(existing);
+					removedCount++;
+					if (owningRoot) {
+						affectedRoots.add(owningRoot);
+					}
+				}
+			}
+
+			this.invalidateReferenceCache();
+			for (const rootPath of affectedRoots) {
+				await this.removeEmptyFolders(rootPath, rootPath);
+			}
+			return removedCount;
+		} finally {
+			this.releaseLock();
+		}
+	}
+
+	async findDuplicates(targetImageBedPath?: string): Promise<void> {
+		const result = await this.findDuplicateGroups(targetImageBedPath);
+		if (!result) {
+			return;
+		}
+
+		if (result.groups.length === 0) {
+			const skippedMsg =
+				result.skippedLargeFiles > 0
+					? ` (${result.skippedLargeFiles} files over 100 MB were skipped)`
+					: "";
+			new Notice(`PicButler: No duplicate files found.${skippedMsg}`);
+			return;
+		}
+
+		let message = `Found ${result.groups.length} duplicate group(s):\n\n`;
+		for (let index = 0; index < Math.min(result.groups.length, 5); index++) {
+			const group = result.groups[index];
+			if (!group) {
+				continue;
+			}
+			message += `Group ${index + 1} (${group.files.length} files):\n`;
+			for (const file of group.files) {
+				message += `  - ${file.path}\n`;
+			}
+			message += "\n";
+		}
+
+		if (result.groups.length > 5) {
+			message += `... and ${result.groups.length - 5} more group(s)`;
+		}
+		if (result.skippedLargeFiles > 0) {
+			message += `\n(${result.skippedLargeFiles} files over 100 MB were skipped)`;
+		}
+
+		new Notice(message, 15000);
+		Logger.info("Duplicate detection completed.", { duplicateGroups: result.groups.length });
+	}
+
+	async showStatistics(targetImageBedPath?: string): Promise<void> {
+		const stats = await this.collectStatistics(targetImageBedPath);
+		if (!stats) {
+			return;
+		}
+
+		const extBreakdown = stats.extensionStats
+			.map(({ ext, count }) => `  ${ext}: ${count}`)
+			.join("\n");
+
+		const message =
+			`PicButler statistics\n\n` +
+			`Total files: ${stats.totalFiles}\n` +
+			`Total size: ${this.formatSize(stats.totalSize)}\n` +
+			`Unused files: ${stats.unusedFiles.length}\n` +
+			`Recently added (7 days): ${stats.recentCount}\n\n` +
+			`File types:\n${extBreakdown}`;
+
+		new Notice(message, 10000);
+		Logger.info("Statistics displayed.", {
+			totalFiles: stats.totalFiles,
+			totalSize: stats.totalSize,
+			unusedCount: stats.unusedFiles.length,
+		});
 	}
 
 	private acquireLock(): boolean {
@@ -254,6 +514,16 @@ export class FileOrganizer {
 
 	private releaseLock(): void {
 		this.isOperating = false;
+	}
+
+	private findOpenMarkdownView(notePath: string): MarkdownView | null {
+		const leaves = this.app.workspace.getLeavesOfType?.("markdown") ?? [];
+		for (const leaf of leaves) {
+			if (leaf.view instanceof MarkdownView && leaf.view.file?.path === notePath) {
+				return leaf.view;
+			}
+		}
+		return null;
 	}
 
 	private replaceLinkInEditor(
@@ -282,118 +552,112 @@ export class FileOrganizer {
 		}
 	}
 
-	private async collectUsedFilePaths(): Promise<Set<string>> {
+	private async collectVaultBacklinksCached(forceRefresh = false): Promise<Map<string, string[]>> {
 		if (
-			this.usedFilePathsCache &&
-			Date.now() - this.usedFilePathsCache.timestamp < FileOrganizer.CACHE_TTL_MS
+			!forceRefresh &&
+			this.backlinksCache &&
+			Date.now() - this.backlinksCache.timestamp < FileOrganizer.CACHE_TTL_MS
 		) {
-			return this.usedFilePathsCache.data;
+			return this.backlinksCache.data;
 		}
 
-		const result = await this.collectUsedFilePathsInternal();
-		this.usedFilePathsCache = { data: result, timestamp: Date.now() };
-		return result;
+		const data = await collectVaultBacklinks(this.app);
+		this.backlinksCache = { data, timestamp: Date.now() };
+		return data;
 	}
 
-	private async collectUsedFilePathsInternal(): Promise<Set<string>> {
-		const usedFiles = new Set<string>();
-		const resolvedLinks = this.app.metadataCache.resolvedLinks;
-
-		for (const notePath in resolvedLinks) {
-			for (const linkPath in resolvedLinks[notePath]) {
-				const dest = this.app.metadataCache.getFirstLinkpathDest(linkPath, notePath);
-				if (dest) {
-					usedFiles.add(dest.path);
-				}
-			}
+	private getTargetBedRoots(targetImageBedPath?: string): string[] {
+		if (targetImageBedPath !== undefined) {
+			return [normalizePath(targetImageBedPath)];
 		}
-
-		for (const fileToScan of this.app.vault.getMarkdownFiles()) {
-			const cache = this.app.metadataCache.getFileCache?.(fileToScan) as CachedFileLinks | null | undefined;
-			if (cache) {
-				this.addCachedLinks(usedFiles, fileToScan, cache.embeds);
-				this.addCachedLinks(usedFiles, fileToScan, cache.links);
-			}
-
-			const content = await this.app.vault.cachedRead(fileToScan);
-			for (const linkPath of getAllLinksInText(content)) {
-				const file = this.app.metadataCache.getFirstLinkpathDest(linkPath, fileToScan.path);
-				if (file) {
-					usedFiles.add(file.path);
-				}
-			}
-		}
-
-		const canvasFiles = this.app.vault.getFiles().filter((file) => file.extension === "canvas");
-		for (const canvasFile of canvasFiles) {
-			try {
-				const content = await this.app.vault.cachedRead(canvasFile);
-				const data = JSON.parse(content) as CanvasData;
-				if (!Array.isArray(data.nodes)) {
-					continue;
-				}
-
-				for (const node of data.nodes) {
-					if (typeof node.file !== "string") {
-						continue;
-					}
-
-					const dest = this.app.metadataCache.getFirstLinkpathDest(node.file, canvasFile.path);
-					if (dest) {
-						usedFiles.add(dest.path);
-						continue;
-					}
-
-					const direct = this.app.vault.getAbstractFileByPath(node.file);
-					if (direct instanceof TFile) {
-						usedFiles.add(direct.path);
-					}
-				}
-			} catch {
-				Logger.debug(`Failed to parse canvas file: ${canvasFile.path}`);
-			}
-		}
-
-		return usedFiles;
+		return getConfiguredImageBedPaths(this.plugin.settings);
 	}
 
-	private addCachedLinks(usedFiles: Set<string>, fileToScan: TFile, entries?: LinkEntry[]): void {
-		for (const entry of entries || []) {
-			const dest = this.app.metadataCache.getFirstLinkpathDest(entry.link, fileToScan.path);
-			if (dest) {
-				usedFiles.add(dest.path);
+	private findOwningBedRoot(filePath: string, candidateRoots: readonly string[]): string | null {
+		const normalizedFile = normalizePath(filePath);
+		let bestMatch: string | null = null;
+		for (const root of candidateRoots) {
+			const normalizedRoot = normalizePath(root);
+			if (normalizedFile === normalizedRoot || normalizedFile.startsWith(`${normalizedRoot}/`)) {
+				if (!bestMatch || normalizedRoot.length > bestMatch.length) {
+					bestMatch = normalizedRoot;
+				}
 			}
 		}
+		return bestMatch;
+	}
+
+	private getAllProtectedPatterns(): string[] {
+		const patterns = [...(this.plugin.settings.excludePatterns ?? [])];
+		for (const sub of this.plugin.settings.subImageBeds ?? []) {
+			if (sub.enabled && Array.isArray(sub.protectedPatterns)) {
+				patterns.push(...sub.protectedPatterns);
+			}
+		}
+		return patterns;
+	}
+
+	private getScannedImageBedEntries(targetImageBedPath?: string): {
+		roots: string[];
+		foundAnyFolder: boolean;
+		entries: Array<{ file: TFile; bedRootPath: string }>;
+	} {
+		const allConfiguredBeds = getConfiguredImageBedPaths(this.plugin.settings);
+		const roots = this.getTargetBedRoots(targetImageBedPath);
+		const protectedPatterns = this.getAllProtectedPatterns();
+		const seenPaths = new Set<string>();
+		const entries: Array<{ file: TFile; bedRootPath: string }> = [];
+		let foundAnyFolder = false;
+
+		for (const rootPath of roots) {
+			const folder = this.app.vault.getAbstractFileByPath(rootPath);
+			if (!(folder instanceof TFolder)) {
+				continue;
+			}
+			foundAnyFolder = true;
+			const nestedChildren = getNestedChildBedPaths(rootPath, allConfiguredBeds);
+			const files: TFile[] = [];
+			this.collectFiles(folder, files, nestedChildren, protectedPatterns);
+			for (const file of files) {
+				if (!seenPaths.has(file.path)) {
+					seenPaths.add(file.path);
+					entries.push({ file, bedRootPath: rootPath });
+				}
+			}
+		}
+
+		return { roots, foundAnyFolder, entries };
 	}
 
 	private async clearUnusedFilesInternal(
 		dryRun: boolean,
 		targetImageBedPath?: string
 	): Promise<{ filesToDelete: TFile[] } | void> {
-		const { imageBedPath, folder, allFiles } = this.getImageBedFiles(targetImageBedPath);
-		if (!folder) {
+		const { foundAnyFolder, entries } = this.getScannedImageBedEntries(targetImageBedPath);
+		if (!foundAnyFolder) {
 			new Notice("Image bed folder not found.");
 			return;
 		}
-		if (allFiles.length === 0) {
+		if (entries.length === 0) {
 			new Notice("No files found in the image bed.");
 			return;
 		}
 
-		const usedFiles = await this.collectUsedFilePaths();
+		const backlinks = await this.collectVaultBacklinksCached();
 		const now = Date.now();
 		const filesToDelete: TFile[] = [];
+		const affectedRoots = new Set<string>();
 		let deletedCount = 0;
-		const safetyBufferMs = this.plugin.settings.safetyBufferMinutes * 60 * 1000;
+		const safetyBufferMs = (this.plugin.settings.safetyBufferMinutes ?? 0) * 60 * 1000;
 
-		for (const file of allFiles) {
-			if (!file.path.startsWith(`${imageBedPath}/`) && file.path !== imageBedPath) {
+		for (const { file, bedRootPath } of entries) {
+			if (!file.path.startsWith(`${bedRootPath}/`) && file.path !== bedRootPath) {
 				continue;
 			}
 			if (now - file.stat.mtime < safetyBufferMs) {
 				continue;
 			}
-			if (usedFiles.has(file.path)) {
+			if ((backlinks.get(file.path)?.length ?? 0) > 0) {
 				continue;
 			}
 
@@ -402,113 +666,106 @@ export class FileOrganizer {
 			} else {
 				await this.trashAbstractFile(file);
 				deletedCount++;
+				affectedRoots.add(bedRootPath);
 			}
 		}
 
 		if (dryRun) {
 			if (filesToDelete.length === 0) {
-					new Notice("No unused files would be deleted.");
+				new Notice("No unused files would be deleted.");
 			}
 			return { filesToDelete };
 		}
 
+		this.invalidateReferenceCache();
 		if (deletedCount > 0) {
-			await this.removeEmptyFolders(imageBedPath, imageBedPath);
+			for (const rootPath of affectedRoots) {
+				await this.removeEmptyFolders(rootPath, rootPath);
+			}
 			new Notice(`PicButler: Cleared ${deletedCount} unused files from the image bed.`);
 			return;
 		}
 
-			new Notice("No unused files found in the image bed.");
+		new Notice("No unused files found in the image bed.");
 	}
 
 	private async reorganizeAllFilesInternal(
 		dryRun: boolean,
 		targetImageBedPath?: string
-	): Promise<{ filesToMove: Array<{ file: TFile; oldPath: string; newPath: string }> } | void> {
-		const { imageBedPath, folder, allFiles } = this.getImageBedFiles(targetImageBedPath);
-		if (!folder) {
+	): Promise<{ filesToMove: ReorganizePlanItem[] } | void> {
+		const { foundAnyFolder, entries } = this.getScannedImageBedEntries(targetImageBedPath);
+		if (!foundAnyFolder) {
 			new Notice("Image bed folder not found.");
 			return;
 		}
-		if (allFiles.length === 0) {
+		if (entries.length === 0) {
 			new Notice("No files found in the image bed.");
 			return;
 		}
 
-		new Notice(`PicButler: Reorganizing ${allFiles.length} files...`);
-		const imageToNotes = new Map<string, Set<TFile>>();
-
-		for (const file of allFiles) {
-			const cache = this.getBacklinksForFile(file);
-			if (!cache) {
-				continue;
-			}
-
-			const notePaths = "data" in cache && cache.data ? Object.keys(cache.data) : Object.keys(cache);
-			for (const notePath of notePaths) {
-				const noteFile = this.app.vault.getAbstractFileByPath(notePath);
-				if (!(noteFile instanceof TFile)) {
-					continue;
-				}
-
-				if (!imageToNotes.has(file.path)) {
-					imageToNotes.set(file.path, new Set());
-				}
-				imageToNotes.get(file.path)?.add(noteFile);
-			}
+		if (!dryRun) {
+			new Notice(`PicButler: Reorganizing ${entries.length} files...`);
 		}
 
-		for (const noteFile of this.app.vault.getMarkdownFiles()) {
-			const content = await this.app.vault.cachedRead(noteFile);
-			for (const linkPath of getAllLinksInText(content)) {
-				const linkedFile = this.app.metadataCache.getFirstLinkpathDest(linkPath, noteFile.path);
-				if (!linkedFile || (linkedFile.path !== imageBedPath && !linkedFile.path.startsWith(`${imageBedPath}/`))) {
-					continue;
-				}
-
-				if (!imageToNotes.has(linkedFile.path)) {
-					imageToNotes.set(linkedFile.path, new Set());
-				}
-				imageToNotes.get(linkedFile.path)?.add(noteFile);
-			}
-		}
-
+		const backlinks = await this.collectVaultBacklinksCached();
+		const plannedPaths = new Set<string>();
+		const filesToMove: ReorganizePlanItem[] = [];
+		const affectedRoots = new Set<string>();
 		let movedCount = 0;
-		const filesToMove: Array<{ file: TFile; oldPath: string; newPath: string }> = [];
 
-		for (const file of allFiles) {
-			const notes = imageToNotes.get(file.path);
-			const activeNote = notes && notes.size > 0 ? Array.from(notes)[0] ?? null : null;
+		for (const { file, bedRootPath } of entries) {
+			const referencingNotePaths = (backlinks.get(file.path) ?? []).filter((notePath) =>
+				notePath.toLowerCase().endsWith(".md")
+			);
+			const firstNotePath = referencingNotePaths[0];
+			const firstNoteObj = firstNotePath ? this.app.vault.getAbstractFileByPath(firstNotePath) : null;
+			const activeNote = firstNoteObj instanceof TFile ? firstNoteObj : null;
+
 			const oldName = file.name;
 			const oldPath = file.path;
 			const newName = generateNewName(file, this.plugin.settings.namingRule, activeNote);
-			const targetPath = normalizePath(`${imageBedPath}/${newName}.${file.extension}`);
+			const targetPath = normalizePath(`${bedRootPath}/${newName}.${file.extension}`);
 
 			if (targetPath === file.path) {
+				plannedPaths.add(file.path);
 				continue;
 			}
 
-			const finalPath = getUniquePath(this.app.vault, targetPath, file.extension);
+			const finalPath = getUniquePath(
+				this.app.vault,
+				targetPath,
+				file.extension,
+				plannedPaths,
+				file.path
+			);
 			if (finalPath === file.path) {
+				plannedPaths.add(file.path);
 				continue;
 			}
+
+			plannedPaths.add(finalPath);
 
 			if (dryRun) {
-				filesToMove.push({ file, oldPath, newPath: finalPath });
+				filesToMove.push({ file, oldPath, newPath: finalPath, bedRootPath, referencingNotePaths });
 				continue;
 			}
 
 			try {
-				await ensureFolderExists(this.app.vault, finalPath.substring(0, finalPath.lastIndexOf("/")));
+				const parentDir = finalPath.includes("/")
+					? finalPath.substring(0, finalPath.lastIndexOf("/"))
+					: "";
+				if (parentDir) {
+					await ensureFolderExists(this.app.vault, parentDir);
+				}
 				await this.app.fileManager.renameFile(file, finalPath);
 				movedCount++;
+				affectedRoots.add(bedRootPath);
 
-				if (!notes) {
-					continue;
-				}
-
-				for (const note of notes) {
-					await this.updateLinksInNote(note, oldName, oldPath, file);
+				for (const notePath of referencingNotePaths) {
+					const noteFile = this.app.vault.getAbstractFileByPath(notePath);
+					if (noteFile instanceof TFile) {
+						await this.updateLinksInNote(noteFile, oldName, oldPath, file);
+					}
 				}
 			} catch (error) {
 				Logger.error(`Failed to reorganize ${file.path} to ${finalPath}.`, error);
@@ -524,8 +781,11 @@ export class FileOrganizer {
 			return { filesToMove };
 		}
 
+		this.invalidateReferenceCache();
 		if (movedCount > 0) {
-			await this.removeEmptyFolders(imageBedPath, imageBedPath);
+			for (const rootPath of affectedRoots) {
+				await this.removeEmptyFolders(rootPath, rootPath);
+			}
 			new Notice(`PicButler: Successfully reorganized ${movedCount} files.`);
 			return;
 		}
@@ -542,8 +802,13 @@ export class FileOrganizer {
 			return;
 		}
 
-		for (const child of folder.children) {
+		const nestedBeds = getNestedChildBedPaths(rootPath, getConfiguredImageBedPaths(this.plugin.settings));
+		for (const child of [...folder.children]) {
 			if (child instanceof TFolder) {
+				const childNorm = normalizePath(child.path);
+				if (nestedBeds.includes(childNorm)) {
+					continue;
+				}
 				await this.removeEmptyFolders(child.path, rootPath);
 			}
 		}
@@ -553,17 +818,26 @@ export class FileOrganizer {
 		}
 	}
 
-	private collectFiles(folder: TFolder, files: TFile[]): void {
+	private collectFiles(
+		folder: TFolder,
+		files: TFile[],
+		excludedFolders: readonly string[],
+		protectedPatterns: readonly string[]
+	): void {
 		for (const child of folder.children) {
 			if (child instanceof TFile) {
-				if (this.isAllowed(child) && !matchesAnyPattern(child.path, this.plugin.settings.excludePatterns)) {
+				if (this.isAllowed(child) && !matchesAnyPattern(child.path, protectedPatterns)) {
 					files.push(child);
 				}
 				continue;
 			}
 
 			if (child instanceof TFolder) {
-				this.collectFiles(child, files);
+				const normalizedChildPath = normalizePath(child.path);
+				if (excludedFolders.includes(normalizedChildPath)) {
+					continue;
+				}
+				this.collectFiles(child, files, excludedFolders, protectedPatterns);
 			}
 		}
 	}
@@ -576,34 +850,38 @@ export class FileOrganizer {
 			.join("");
 	}
 
-	private async findDuplicatesInternal(targetImageBedPath?: string): Promise<void> {
-		const { folder, allFiles } = this.getImageBedFiles(targetImageBedPath);
-		if (!folder) {
+	private async findDuplicatesInternal(targetImageBedPath?: string): Promise<DuplicateScanResult | null> {
+		const { foundAnyFolder, entries } = this.getScannedImageBedEntries(targetImageBedPath);
+		if (!foundAnyFolder) {
 			new Notice("Image bed folder not found.");
-			return;
+			return null;
 		}
-		if (allFiles.length === 0) {
+		if (entries.length === 0) {
 			new Notice("No files found in the image bed.");
-			return;
+			return null;
 		}
 
 		const sizeGroups = new Map<number, TFile[]>();
-		let skippedCount = 0;
+		let skippedLargeFiles = 0;
 
-		for (const file of allFiles) {
+		for (const { file } of entries) {
 			if (file.stat.size > FileOrganizer.MAX_DUPLICATE_FILE_SIZE) {
-				skippedCount++;
+				skippedLargeFiles++;
 				continue;
 			}
 
-			if (!sizeGroups.has(file.stat.size)) {
-				sizeGroups.set(file.stat.size, []);
+			const bucket = sizeGroups.get(file.stat.size);
+			if (bucket) {
+				bucket.push(file);
+			} else {
+				sizeGroups.set(file.stat.size, [file]);
 			}
-			sizeGroups.get(file.stat.size)?.push(file);
 		}
 
-		const duplicateGroups: TFile[][] = [];
-		for (const files of sizeGroups.values()) {
+		const groups: DuplicateGroup[] = [];
+		let totalReclaimableBytes = 0;
+
+		for (const [size, files] of sizeGroups.entries()) {
 			if (files.length <= 1) {
 				continue;
 			}
@@ -612,113 +890,91 @@ export class FileOrganizer {
 			for (const file of files) {
 				try {
 					const hash = await this.hashFile(file);
-					if (!hashGroups.has(hash)) {
-						hashGroups.set(hash, []);
+					const bucket = hashGroups.get(hash);
+					if (bucket) {
+						bucket.push(file);
+					} else {
+						hashGroups.set(hash, [file]);
 					}
-					hashGroups.get(hash)?.push(file);
 				} catch (error) {
 					Logger.error(`Failed to read file ${file.path} for duplicate detection.`, error);
 				}
 			}
 
-			for (const group of hashGroups.values()) {
-				if (group.length > 1) {
-					duplicateGroups.push(group);
+			for (const [hash, groupFiles] of hashGroups.entries()) {
+				if (groupFiles.length > 1) {
+					groups.push({ hash, size, files: groupFiles });
+					totalReclaimableBytes += size * (groupFiles.length - 1);
 				}
 			}
 		}
 
-		if (duplicateGroups.length === 0) {
-			const skippedMsg = skippedCount > 0 ? ` (${skippedCount} files over 100 MB were skipped)` : "";
-			new Notice(`PicButler: No duplicate files found.${skippedMsg}`);
-			return;
-		}
-
-		let message = `Found ${duplicateGroups.length} duplicate group(s):\n\n`;
-		for (let index = 0; index < Math.min(duplicateGroups.length, 5); index++) {
-			const group = duplicateGroups[index];
-			if (!group) {
-				continue;
-			}
-
-			message += `Group ${index + 1} (${group.length} files):\n`;
-			for (const file of group) {
-				message += `  - ${file.path}\n`;
-			}
-			message += "\n";
-		}
-
-		if (duplicateGroups.length > 5) {
-			message += `... and ${duplicateGroups.length - 5} more group(s)`;
-		}
-		if (skippedCount > 0) {
-			message += `\n(${skippedCount} files over 100 MB were skipped)`;
-		}
-
-		new Notice(message, 15000);
-		Logger.info("Duplicate detection completed.", { duplicateGroups: duplicateGroups.length });
+		groups.sort((a, b) => b.size * (b.files.length - 1) - a.size * (a.files.length - 1));
+		return { groups, skippedLargeFiles, totalReclaimableBytes };
 	}
 
-	private async showStatisticsInternal(targetImageBedPath?: string): Promise<void> {
-		const { folder, allFiles } = this.getImageBedFiles(targetImageBedPath);
-		if (!folder) {
+	private async collectStatisticsInternal(targetImageBedPath?: string): Promise<ImageBedStatistics | null> {
+		const { roots, foundAnyFolder, entries } = this.getScannedImageBedEntries(targetImageBedPath);
+		if (!foundAnyFolder) {
 			new Notice("Image bed folder not found.");
-			return;
+			return null;
 		}
-		if (allFiles.length === 0) {
+		if (entries.length === 0) {
 			new Notice("No files found in the image bed.");
-			return;
+			return null;
 		}
 
 		let totalSize = 0;
-		const extensionCounts: Record<string, number> = {};
+		const extMap = new Map<string, { count: number; size: number }>();
 		const sevenDaysAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
 		let recentCount = 0;
 
-		for (const file of allFiles) {
+		for (const { file } of entries) {
 			totalSize += file.stat.size;
 			const ext = file.extension.toLowerCase();
-			extensionCounts[ext] = (extensionCounts[ext] || 0) + 1;
+			const existing = extMap.get(ext);
+			if (existing) {
+				existing.count++;
+				existing.size += file.stat.size;
+			} else {
+				extMap.set(ext, { count: 1, size: file.stat.size });
+			}
 			if (file.stat.ctime > sevenDaysAgo) {
 				recentCount++;
 			}
 		}
 
-		const usedFiles = await this.collectUsedFilePaths();
-		const unusedCount = allFiles.filter((file) => !usedFiles.has(file.path)).length;
-		const extBreakdown = Object.entries(extensionCounts)
-			.sort((a, b) => b[1] - a[1])
-			.map(([ext, count]) => `  ${ext}: ${count}`)
-			.join("\n");
-
-		const message =
-			`PicButler statistics\n\n` +
-			`Total files: ${allFiles.length}\n` +
-			`Total size: ${this.formatSize(totalSize)}\n` +
-			`Unused files: ${unusedCount}\n` +
-			`Recently added (7 days): ${recentCount}\n\n` +
-			`File types:\n${extBreakdown}`;
-
-		new Notice(message, 10000);
-		Logger.info("Statistics displayed.", { totalFiles: allFiles.length, totalSize, unusedCount });
-	}
-
-	private getImageBedFiles(targetImageBedPath?: string): { imageBedPath: string; folder: TFolder | null; allFiles: TFile[] } {
-		const imageBedPath = normalizePath(targetImageBedPath ?? this.plugin.settings.imageBedPath);
-		const folder = this.app.vault.getAbstractFileByPath(imageBedPath);
-
-		if (!(folder instanceof TFolder)) {
-			return { imageBedPath, folder: null, allFiles: [] };
+		const backlinks = await this.collectVaultBacklinksCached();
+		const unusedFiles: TFile[] = [];
+		let unusedSize = 0;
+		for (const { file } of entries) {
+			if ((backlinks.get(file.path)?.length ?? 0) === 0) {
+				unusedFiles.push(file);
+				unusedSize += file.stat.size;
+			}
 		}
 
-		const allFiles: TFile[] = [];
-		this.collectFiles(folder, allFiles);
-		return { imageBedPath, folder, allFiles };
-	}
+		const extensionStats = Array.from(extMap.entries())
+			.map(([ext, data]) => ({ ext, count: data.count, size: data.size }))
+			.sort((a, b) => b.size - a.size || b.count - a.count);
 
-	private getBacklinksForFile(file: TFile): BacklinksData | Record<string, unknown> | undefined {
-		const metadataCache = this.app.metadataCache as typeof this.app.metadataCache & MetadataCacheWithBacklinks;
-		return metadataCache.getBacklinksForFile?.(file);
+		const bedLabel =
+			targetImageBedPath !== undefined
+				? normalizePath(targetImageBedPath)
+				: roots.length > 1
+					? `All image beds (${roots.length})`
+					: roots[0] ?? this.plugin.settings.imageBedPath;
+
+		return {
+			bedLabel,
+			scannedBeds: roots,
+			totalFiles: entries.length,
+			totalSize,
+			unusedFiles,
+			unusedSize,
+			recentCount,
+			extensionStats,
+		};
 	}
 
 	private async trashAbstractFile(file: TAbstractFile): Promise<void> {

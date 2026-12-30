@@ -90,6 +90,7 @@ export const mockApp = {
         rename: vi.fn(),
         trash: vi.fn(),
         read: vi.fn(),
+        readBinary: vi.fn(),
         modify: vi.fn(),
         cachedRead: vi.fn(),
         getMarkdownFiles: vi.fn(() => []),
@@ -102,12 +103,14 @@ export const mockApp = {
     },
     metadataCache: {
         resolvedLinks: {},
+        getFileCache: vi.fn(),
         getBacklinksForFile: vi.fn(),
         getFirstLinkpathDest: vi.fn(),
     },
     workspace: {
         getActiveFile: vi.fn(),
         getActiveViewOfType: vi.fn(),
+        getLeavesOfType: vi.fn(() => []),
     }
 };
 

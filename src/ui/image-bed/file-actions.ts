@@ -103,14 +103,7 @@ export async function previewAndClearUnusedFiles(
 		"Clear unused files",
 		result.filesToDelete.map((file) => ({ label: file.path, file })),
 		async (selectedFiles) => {
-			if (selectedFiles.length === result.filesToDelete.length) {
-				await plugin.organizer.clearUnusedFiles(false, imageBedPath);
-			} else {
-				for (const file of selectedFiles) {
-					await plugin.app.fileManager.trashFile(file);
-				}
-				new Notice(`Deleted ${selectedFiles.length} unused file(s).`);
-			}
+			await plugin.organizer.trashFilesAndCleanup(selectedFiles, imageBedPath);
 			onDone();
 		},
 		{

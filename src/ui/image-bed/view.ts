@@ -1,9 +1,10 @@
-import { debounce, ItemView, Notice, TAbstractFile, TFile, TFolder, WorkspaceLeaf } from "obsidian";
+import { debounce, ItemView, normalizePath, Notice, TAbstractFile, TFile, TFolder, WorkspaceLeaf } from "obsidian";
 import type PicButlerPlugin from "../../main";
 import { VIEW_TYPE_IMAGE_BED } from "../../main";
 import { ensureFolderExists } from "../../utils/file-utils";
+import { buildSyncBacklinkIndex, collectVaultBacklinks } from "../../utils/references";
+import { getConfiguredImageBedPaths, getNestedChildBedPaths } from "../../utils/routing";
 import {
-	buildBacklinkIndex,
 	countUnusedFiles,
 	getReferencingNotes,
 	matchesMediaFilter,
@@ -91,6 +92,9 @@ export class ImageBedView extends ItemView {
 	private panel: StackPanel;
 
 	private refreshTimer: number | null = null;
+	private backlinkScanTimer: number | null = null;
+	private backlinkScanGeneration = 0;
+	private currentBedFiles: TFile[] = [];
 	private resizeObserver: ResizeObserver | null = null;
 	private lastPointerType = "mouse";
 	private scrubTile: HTMLElement | null = null;
@@ -169,15 +173,21 @@ export class ImageBedView extends ItemView {
 		this.registerEvent(this.app.vault.on("delete", (file) => this.handleFileChange(file)));
 		this.registerEvent(this.app.vault.on("rename", (file, oldPath) => this.handleFileChange(file, oldPath)));
 		this.registerEvent(this.app.vault.on("modify", (file) => this.handleFileChange(file)));
-		this.registerEvent(this.app.metadataCache.on("resolved", () => this.scheduleRefresh()));
+		this.registerEvent(this.app.metadataCache.on("resolved", () => this.scheduleBacklinkScan()));
 
+		this.backlinks = buildSyncBacklinkIndex(this.app);
 		this.refresh();
+		this.scheduleBacklinkScan(true);
 	}
 
 	async onClose(): Promise<void> {
 		if (this.refreshTimer !== null) {
 			window.clearTimeout(this.refreshTimer);
 		}
+		if (this.backlinkScanTimer !== null) {
+			window.clearTimeout(this.backlinkScanTimer);
+		}
+		this.backlinkScanGeneration++;
 		this.resizeObserver?.disconnect();
 		this.panel.close(false);
 		this.fileTiles.clear();
@@ -194,12 +204,16 @@ export class ImageBedView extends ItemView {
 	}
 
 	private handleFileChange(file: TAbstractFile, oldPath?: string): void {
+		if (file instanceof TFile && file.extension.toLowerCase() === "canvas") {
+			this.scheduleBacklinkScan();
+		}
 		const root = resolveImageBed(this.plugin.settings, this.bedId).path;
 		const inside = (path: string): boolean => path === root || path.startsWith(`${root}/`);
 		if (!inside(file.path) && !(oldPath && inside(oldPath))) {
 			return;
 		}
 		this.scheduleRefresh();
+		this.scheduleBacklinkScan();
 	}
 
 	private scheduleRefresh(): void {
@@ -210,6 +224,60 @@ export class ImageBedView extends ItemView {
 			this.refreshTimer = null;
 			this.refresh();
 		}, 300);
+	}
+
+	private scheduleBacklinkScan(immediate = false): void {
+		if (this.backlinkScanTimer !== null) {
+			window.clearTimeout(this.backlinkScanTimer);
+			this.backlinkScanTimer = null;
+		}
+		const run = (): void => {
+			const gen = ++this.backlinkScanGeneration;
+			void collectVaultBacklinks(this.app).then((nextIndex) => {
+				if (gen !== this.backlinkScanGeneration || !this.pageEl) {
+					return;
+				}
+				const changed = this.didBedBacklinksChange(this.backlinks, nextIndex, this.currentBedFiles);
+				this.backlinks = nextIndex;
+				if (!changed) {
+					return;
+				}
+				this.unusedCount = countUnusedFiles(this.currentBedFiles, this.backlinks);
+				if (this.filter === "unused") {
+					this.refresh();
+				} else {
+					this.syncSelection();
+				}
+			});
+		};
+		if (immediate) {
+			run();
+			return;
+		}
+		this.backlinkScanTimer = window.setTimeout(() => {
+			this.backlinkScanTimer = null;
+			run();
+		}, 400);
+	}
+
+	private didBedBacklinksChange(
+		prev: Map<string, string[]>,
+		next: Map<string, string[]>,
+		files: readonly TFile[]
+	): boolean {
+		for (const file of files) {
+			const a = prev.get(file.path) ?? [];
+			const b = next.get(file.path) ?? [];
+			if (a.length !== b.length) {
+				return true;
+			}
+			for (let i = 0; i < a.length; i++) {
+				if (a[i] !== b[i]) {
+					return true;
+				}
+			}
+		}
+		return false;
 	}
 
 	// ---------------------------------------------------------------- rendering
@@ -268,9 +336,13 @@ export class ImageBedView extends ItemView {
 		}
 
 		const sortBy = this.prefs.sortBy;
-		const allFiles = sortFiles(this.collectFiles(folder), sortBy);
+		const nestedChildBeds = getNestedChildBedPaths(
+			bed.path,
+			getConfiguredImageBedPaths(this.plugin.settings)
+		);
+		const allFiles = sortFiles(this.collectFiles(folder, nestedChildBeds), sortBy);
+		this.currentBedFiles = allFiles;
 		this.pruneTileCache(allFiles);
-		this.backlinks = buildBacklinkIndex(this.app.metadataCache.resolvedLinks);
 		this.unusedCount = countUnusedFiles(allFiles, this.backlinks);
 
 		const filterMatched = allFiles.filter((file) =>
@@ -408,14 +480,22 @@ export class ImageBedView extends ItemView {
 		}
 	}
 
-	private collectFiles(folder: TFolder, files: TFile[] = []): TFile[] {
+	private collectFiles(
+		folder: TFolder,
+		excludedFolders: readonly string[],
+		files: TFile[] = []
+	): TFile[] {
 		for (const child of folder.children) {
 			if (child instanceof TFile) {
 				if (this.plugin.organizer.isAllowed(child)) {
 					files.push(child);
 				}
 			} else if (child instanceof TFolder) {
-				this.collectFiles(child, files);
+				const normalizedChildPath = normalizePath(child.path);
+				if (excludedFolders.includes(normalizedChildPath)) {
+					continue;
+				}
+				this.collectFiles(child, excludedFolders, files);
 			}
 		}
 		return files;

@@ -34,6 +34,6 @@ export function matchesPattern(filePath: string, pattern: string): boolean {
 /**
  * Checks if a file path matches any of the given patterns.
  */
-export function matchesAnyPattern(filePath: string, patterns: string[]): boolean {
-	return patterns.some(pattern => matchesPattern(filePath, pattern));
+export function matchesAnyPattern(filePath: string, patterns: readonly string[]): boolean {
+	return patterns.some((pattern) => matchesPattern(filePath, pattern));
 }

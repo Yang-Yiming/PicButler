@@ -280,6 +280,35 @@ describe('FileOrganizer', () => {
             );
             expect(updated).toBe('![[PicButler/doc.pdf#page=2]] `![[doc.pdf#page=2]]`');
         });
+
+        it('should preserve Markdown link #subpath, ?query, titles, angle brackets, and balanced parens', () => {
+            const pdfFile = new TFile('PicButler/doc.pdf');
+            const parenFile = new TFile('PicButler/diagram (1).png');
+            mockApp.fileManager.generateMarkdownLink.mockImplementation((file) => `[${file.name}](${file.path})`);
+
+            expect(
+                getUpdatedContent('![doc](old/doc.pdf#page=3 "Chapter 1")', 'doc.pdf', pdfFile, activeNote, genLink, 'old/doc.pdf')
+            ).toBe('![doc](PicButler/doc.pdf#page=3 "Chapter 1")');
+
+            expect(
+                getUpdatedContent('<a href="old/doc.pdf#page=5">PDF</a>', 'doc.pdf', pdfFile, activeNote, genLink, 'old/doc.pdf')
+            ).toBe('<a href="PicButler/doc.pdf#page=5">PDF</a>');
+
+            expect(
+                getUpdatedContent('![](<old/diagram (1).png>)', 'diagram (1).png', parenFile, activeNote, genLink, 'old/diagram (1).png')
+            ).toBe('![](<PicButler/diagram (1).png>)');
+
+            expect(
+                getUpdatedContent('![](old/diagram (1).png)', 'diagram (1).png', parenFile, activeNote, genLink, 'old/diagram (1).png')
+            ).toBe('![](PicButler/diagram (1).png)');
+        });
+
+        it('should preserve tilde fenced code blocks and multi-backtick inline code', () => {
+            mockApp.fileManager.generateMarkdownLink.mockImplementation((file) => `[[${file.path}]]`);
+            const content = 'Real: ![[image.png]]\n~~~\nExample: ![[image.png]]\n~~~\nInline: ``![[image.png]]``';
+            const updated = getUpdatedContent(content, 'image.png', newFile, activeNote, genLink, oldFile.path);
+            expect(updated).toBe('Real: ![[PicButler/2024/image.png]]\n~~~\nExample: ![[image.png]]\n~~~\nInline: ``![[image.png]]``');
+        });
     });
 
     describe('clearUnusedFiles scoping', () => {
@@ -300,6 +329,77 @@ describe('FileOrganizer', () => {
 
             const result = await organizer.clearUnusedFiles(true, 'Papers/_assets');
             expect(result?.filesToDelete.map((f) => f.path)).toEqual(['Papers/_assets/sub-unused.png']);
+        });
+
+        it('should exclude nested child sub-imagebeds and honor sub-imagebed protectedPatterns', async () => {
+            const oldMtime = Date.now() - 10 * 60 * 1000;
+            const mainFile = new TFile('PicButler/main-unused.png', oldMtime);
+            const protectedFile = new TFile('PicButler/keep/logo.png', oldMtime);
+            const nestedSubFile = new TFile('PicButler/Papers/paper-fig.png', oldMtime);
+
+            const keepFolder = new TFolder('PicButler/keep');
+            keepFolder.children = [protectedFile];
+            const nestedSubFolder = new TFolder('PicButler/Papers');
+            nestedSubFolder.children = [nestedSubFile];
+            const mainFolder = new TFolder('PicButler');
+            mainFolder.children = [mainFile, keepFolder, nestedSubFolder];
+
+            const pluginWithSub = {
+                ...mockPlugin,
+                settings: {
+                    ...mockPlugin.settings,
+                    subImageBeds: [
+                        {
+                            id: 'papers',
+                            name: 'Papers',
+                            path: 'PicButler/Papers',
+                            enabled: true,
+                            collectionRules: [],
+                            protectedPatterns: ['PicButler/keep/**'],
+                        },
+                    ],
+                },
+            };
+            const scopedOrganizer = new FileOrganizer(mockApp as any, pluginWithSub as any);
+
+            mockApp.vault.getAbstractFileByPath.mockImplementation((path) => {
+                if (path === 'PicButler') return mainFolder;
+                if (path === 'PicButler/Papers') return nestedSubFolder;
+                if (path === 'PicButler/keep') return keepFolder;
+                return null;
+            });
+
+            const mainResult = await scopedOrganizer.clearUnusedFiles(true, 'PicButler');
+            expect(mainResult?.filesToDelete.map((f) => f.path)).toEqual(['PicButler/main-unused.png']);
+
+            const subResult = await scopedOrganizer.clearUnusedFiles(true, 'PicButler/Papers');
+            expect(subResult?.filesToDelete.map((f) => f.path)).toEqual(['PicButler/Papers/paper-fig.png']);
+        });
+
+        it('should reserve unique paths across colliding files during reorganize dry-run', async () => {
+            const fileA = new TFile('PicButler/dirA/pic.png');
+            const fileB = new TFile('PicButler/dirB/pic.png');
+            const dirA = new TFolder('PicButler/dirA');
+            dirA.children = [fileA];
+            const dirB = new TFolder('PicButler/dirB');
+            dirB.children = [fileB];
+            const mainFolder = new TFolder('PicButler');
+            mainFolder.children = [dirA, dirB];
+
+            mockApp.vault.getAbstractFileByPath.mockImplementation((path) => {
+                if (path === 'PicButler') return mainFolder;
+                if (path === 'PicButler/dirA') return dirA;
+                if (path === 'PicButler/dirB') return dirB;
+                if (path === fileA.path) return fileA;
+                if (path === fileB.path) return fileB;
+                return null;
+            });
+
+            const plan = await organizer.reorganizeAllFiles(true, 'PicButler');
+            expect(plan?.filesToMove.map((item) => item.newPath)).toEqual([
+                'PicButler/2024-01-01_pic.png',
+                'PicButler/2024-01-01_pic_1.png',
+            ]);
         });
     });
 

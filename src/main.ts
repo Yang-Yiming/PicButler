@@ -37,6 +37,7 @@ export default class PicButlerPlugin extends Plugin {
 	private pendingPasteFiles: TFile[] = [];
 	private pasteDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 	private lastPasteTimestamp = 0;
+	private lastInteractionNotePath: string | null = null;
 
 	private static isSettingsData(value: unknown): value is Partial<PicButlerSettings> {
 		return typeof value === "object" && value !== null;
@@ -128,42 +129,7 @@ export default class PicButlerPlugin extends Plugin {
 					"Clear unused files",
 					result.filesToDelete.map((file) => ({ label: file.path, file })),
 					async (selectedFiles) => {
-						if (selectedFiles.length === result.filesToDelete.length) {
-							await this.organizer.clearUnusedFiles();
-						} else {
-							for (const file of selectedFiles) {
-								await this.app.fileManager.trashFile(file);
-							}
-							new Notice(`Deleted ${selectedFiles.length} unused file(s).`);
-						}
-					},
-					{ selectable: true, confirmText: "Delete", isDanger: true }
-				).open();
-			},
-		});
-
-		this.addCommand({
-			id: "preview-clear-unused-files",
-			name: "Preview clearing unused files (dry-run)",
-			callback: async () => {
-				const result = await this.organizer.clearUnusedFiles(true);
-				if (!result || result.filesToDelete.length === 0) {
-					return;
-				}
-
-				new PreviewModal(
-					this.app,
-					"Preview unused files",
-					result.filesToDelete.map((file) => ({ label: file.path, file })),
-					async (selectedFiles) => {
-						if (selectedFiles.length === result.filesToDelete.length) {
-							await this.organizer.clearUnusedFiles();
-						} else {
-							for (const file of selectedFiles) {
-								await this.app.fileManager.trashFile(file);
-							}
-							new Notice(`Deleted ${selectedFiles.length} unused file(s).`);
-						}
+						await this.organizer.trashFilesAndCleanup(selectedFiles);
 					},
 					{ selectable: true, confirmText: "Delete", isDanger: true }
 				).open();
@@ -179,6 +145,7 @@ export default class PicButlerPlugin extends Plugin {
 					return;
 				}
 
+				const planByPath = new Map(result.filesToMove.map((item) => [item.file.path, item]));
 				new PreviewModal(
 					this.app,
 					"Reorganize files",
@@ -186,32 +153,13 @@ export default class PicButlerPlugin extends Plugin {
 						label: `${item.oldPath} → ${item.newPath}`,
 						file: item.file,
 					})),
-					async () => {
-						await this.organizer.reorganizeAllFiles();
-					}
-				).open();
-			},
-		});
-
-		this.addCommand({
-			id: "preview-reorganize-all-files",
-			name: "Preview reorganizing all files (dry-run)",
-			callback: async () => {
-				const result = await this.organizer.reorganizeAllFiles(true);
-				if (!result || result.filesToMove.length === 0) {
-					return;
-				}
-
-				new PreviewModal(
-					this.app,
-					"Preview reorganization",
-					result.filesToMove.map((item) => ({
-						label: `${item.oldPath} → ${item.newPath}`,
-						file: item.file,
-					})),
-					async () => {
-						await this.organizer.reorganizeAllFiles();
-					}
+					async (selectedFiles) => {
+						const selectedItems = selectedFiles
+							.map((file) => planByPath.get(file.path))
+							.filter((item): item is NonNullable<typeof item> => item !== undefined);
+						await this.organizer.applyReorganization(selectedItems);
+					},
+					{ selectable: true, confirmText: "Reorganize" }
 				).open();
 			},
 		});
@@ -297,9 +245,22 @@ export default class PicButlerPlugin extends Plugin {
 			})
 		);
 
-		this.registerDomEvent(document, "paste", () => {
+		this.registerDocumentCapture(document);
+		this.registerEvent(
+			this.app.workspace.on("window-open", (_workspaceWindow, win) => {
+				this.registerDocumentCapture(win.document);
+			})
+		);
+	}
+
+	private registerDocumentCapture(doc: Document): void {
+		const recordInteraction = (): void => {
 			this.lastPasteTimestamp = Date.now();
-		});
+			const activeView = this.app.workspace.getActiveViewOfType(MarkdownView);
+			this.lastInteractionNotePath = activeView?.file?.path ?? null;
+		};
+		this.registerDomEvent(doc, "paste", recordInteraction);
+		this.registerDomEvent(doc, "drop", recordInteraction);
 	}
 
 	onunload(): void {
@@ -434,14 +395,22 @@ export default class PicButlerPlugin extends Plugin {
 			return;
 		}
 
-		const activeView = this.app.workspace.getActiveViewOfType(MarkdownView);
-		if (!activeView || !activeView.file) {
+		let targetView = this.app.workspace.getActiveViewOfType(MarkdownView);
+		if ((!targetView || !targetView.file) && this.lastInteractionNotePath) {
+			for (const leaf of this.app.workspace.getLeavesOfType("markdown")) {
+				if (leaf.view instanceof MarkdownView && leaf.view.file?.path === this.lastInteractionNotePath) {
+					targetView = leaf.view;
+					break;
+				}
+			}
+		}
+		if (!targetView || !targetView.file) {
 			return;
 		}
 
-		const editor = activeView.editor;
+		const editor = targetView.editor;
 		const content = editor.getValue();
-		const links = this.organizer.getAttachmentsInNote(activeView.file, content);
+		const links = this.organizer.getAttachmentsInNote(targetView.file, content);
 		const linkedFiles = files.filter((file) => {
 			const existingFile = this.app.vault.getAbstractFileByPath(file.path);
 			return existingFile instanceof TFile && Array.from(links).some((link) => link.path === file.path);
@@ -454,12 +423,12 @@ export default class PicButlerPlugin extends Plugin {
 		if (linkedFiles.length === 1) {
 			const file = linkedFiles[0];
 			if (file) {
-				await this.organizer.organizeFile(file, activeView.file, editor);
+				await this.organizer.organizeFile(file, targetView.file, editor);
 			}
 			return;
 		}
 
-		await this.organizer.organizeFiles(linkedFiles, activeView.file, editor);
+		await this.organizer.organizeFiles(linkedFiles, targetView.file, editor);
 	}
 
 	private isWithinPasteWindow(): boolean {
